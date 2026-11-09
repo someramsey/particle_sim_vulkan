@@ -15,7 +15,6 @@ mod vulkan_context;
 
 struct App {
     first: bool,
-    vulkan_context: VulkanContext,
     window: Option<Arc<Window>>,
 }
 
@@ -36,15 +35,6 @@ impl ApplicationHandler for App {
                 .expect("Failed to create window"),
         );
 
-        unsafe {
-            VulkanContext::create(
-                event_loop.display_handle().unwrap().as_raw(),
-                window.window_handle().unwrap().as_raw(), 
-                WINDOW_WIDTH,
-                WINDOW_HEIGHT,
-            );
-        }
-
         self.window = Some(Arc::new(*window));
     }
 
@@ -55,6 +45,17 @@ impl ApplicationHandler for App {
         self.first = true;
 
         let window = self.window.as_ref().unwrap();
+
+        unsafe {
+            VulkanContext::create(
+                event_loop.display_handle().unwrap().as_raw(),
+                window.window_handle().unwrap().as_raw(),
+                WINDOW_WIDTH,
+                WINDOW_HEIGHT,
+            );
+
+            
+        }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -71,7 +72,6 @@ fn main() {
     event_loop
         .run_app(&mut App {
             first: false,
-            vulkan_context: VulkanContext::new(),
             window: None,
         })
         .unwrap();
