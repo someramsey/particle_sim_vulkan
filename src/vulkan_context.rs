@@ -1,11 +1,14 @@
 use ash::{
     khr,
-    vk::{self, ImageMemoryBarrier2},
+    vk::{
+        self, DescriptorSetLayout, ImageMemoryBarrier2, PipelineCreateFlags,
+        PipelineLayoutCreateInfo,
+    },
 };
-use std::{io::Cursor, mem::offset_of, os::raw::c_char, println};
+use std::{ffi::CString, io::Cursor, mem::offset_of, os::raw::c_char, println};
 use winit::raw_window_handle::{self, WindowHandle};
 
-pub const MAX_FRAME_COUNT_IN_FLIGHT: u32 = 2;
+pub const FRAME_COUNT_IN_FLIGHT: u32 = 2;
 
 #[derive(Clone, Debug, Copy)]
 struct Vertex {
@@ -159,7 +162,7 @@ impl ImageContext {
                 .get_physical_device_surface_formats(device_context.physical_device, surface)
                 .unwrap()[0]; //TODO: prioritize B8G8R8A8_SRGB
 
-            println!("surface format {:?}", surface_format);
+            // println!("surface format {:?}", surface_format);
 
             let surface_capabilities = surface_loader
                 .get_physical_device_surface_capabilities(device_context.physical_device, surface)
@@ -284,7 +287,7 @@ impl FrameContext {
 
             let command_buffer_allocate_info = vk::CommandBufferAllocateInfo::default()
                 .level(vk::CommandBufferLevel::PRIMARY)
-                .command_buffer_count(MAX_FRAME_COUNT_IN_FLIGHT)
+                .command_buffer_count(FRAME_COUNT_IN_FLIGHT)
                 .command_pool(command_pool);
 
             let command_buffers = device_context
@@ -292,28 +295,7 @@ impl FrameContext {
                 .allocate_command_buffers(&command_buffer_allocate_info)
                 .unwrap();
 
-            let fence_create_info =
-                vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED);
-
-            let fences: Vec<vk::Fence> = (0..MAX_FRAME_COUNT_IN_FLIGHT)
-                .map(|_| {
-                    device_context
-                        .logical_device
-                        .create_fence(&fence_create_info, None)
-                        .unwrap()
-                })
-                .collect();
-
             let semaphore_create_info = vk::SemaphoreCreateInfo::default();
-
-            let image_available_semaphores: Vec<vk::Semaphore> = (0..MAX_FRAME_COUNT_IN_FLIGHT)
-                .map(|_| {
-                    device_context
-                        .logical_device
-                        .create_semaphore(&semaphore_create_info, None)
-                        .unwrap()
-                })
-                .collect();
 
             let render_finished_semaphores: Vec<vk::Semaphore> =
                 (0..image_context.sawpchain_image_views.len())
@@ -324,6 +306,27 @@ impl FrameContext {
                             .unwrap()
                     })
                     .collect();
+
+            let image_available_semaphores: Vec<vk::Semaphore> = (0..FRAME_COUNT_IN_FLIGHT)
+                .map(|_| {
+                    device_context
+                        .logical_device
+                        .create_semaphore(&semaphore_create_info, None)
+                        .unwrap()
+                })
+                .collect();
+
+            let fence_create_info =
+                vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED);
+
+            let fences: Vec<vk::Fence> = (0..FRAME_COUNT_IN_FLIGHT)
+                .map(|_| {
+                    device_context
+                        .logical_device
+                        .create_fence(&fence_create_info, None)
+                        .unwrap()
+                })
+                .collect();
 
             return FrameContext {
                 command_pool,
@@ -401,6 +404,100 @@ impl VulkanContext {
 
             let frame_context = FrameContext::create(&instance, &device_context, &image_context);
 
+            const VERT_SPV: &[u8] = include_bytes!("../built_shaders/triangle.vert.spv");
+            const FRAG_SPV: &[u8] = include_bytes!("../built_shaders/triangle.frag.spv");
+
+            let vert_code = ash::util::read_spv(&mut Cursor::new(VERT_SPV)).unwrap();
+            let vert_shader_info = vk::ShaderModuleCreateInfo::default().code(&vert_code);
+
+            let frag_code = ash::util::read_spv(&mut Cursor::new(FRAG_SPV)).unwrap();
+            let frag_shader_info = vk::ShaderModuleCreateInfo::default().code(&frag_code);
+
+            let vert_shader_module = device_context
+                .logical_device
+                .create_shader_module(&vert_shader_info, None)
+                .unwrap();
+
+            let frag_shader_module = device_context
+                .logical_device
+                .create_shader_module(&frag_shader_info, None)
+                .unwrap();
+
+            let pipeline_layout_create_info = PipelineLayoutCreateInfo::default().set_layouts(&[]);
+
+            let pipeline_layout = device_context
+                .logical_device
+                .create_pipeline_layout(&pipeline_layout_create_info, None)
+                .unwrap();
+
+            let rasterization = vk::PipelineRasterizationStateCreateInfo::default()
+                .polygon_mode(vk::PolygonMode::FILL)
+                .cull_mode(vk::CullModeFlags::NONE)
+                .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
+                .line_width(1.0);
+
+            let multisample = vk::PipelineMultisampleStateCreateInfo::default()
+                .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+
+            let pipeline_stage_create_infos = [
+                vk::PipelineShaderStageCreateInfo::default()
+                    .stage(vk::ShaderStageFlags::VERTEX)
+                    .module(vert_shader_module)
+                    .name(c"vertexMain"),
+                vk::PipelineShaderStageCreateInfo::default()
+                    .stage(vk::ShaderStageFlags::FRAGMENT)
+                    .module(frag_shader_module)
+                    .name(c"fragmentMain"),
+            ];
+
+            let viewports = [vk::Viewport::default()
+                .width(window_width as f32)
+                .height(window_height as f32)
+                .max_depth(1.0)];
+
+            let scissors = [vk::Rect2D {
+                offset: vk::Offset2D { x: 0, y: 0 },
+                extent: vk::Extent2D {
+                    width: window_width,
+                    height: window_height,
+                },
+            }];
+
+            let viewport_state = vk::PipelineViewportStateCreateInfo::default()
+                .viewports(&viewports)
+                .scissors(&scissors);
+
+            let vertex_input_state = vk::PipelineVertexInputStateCreateInfo::default();
+            let input_assembly_state = vk::PipelineInputAssemblyStateCreateInfo::default()
+                .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+
+            let color_formats = [vk::Format::B8G8R8A8_UNORM];
+            let mut rendering_info =
+                vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&color_formats);
+            let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
+                .blend_enable(false)
+                .color_write_mask(vk::ColorComponentFlags::RGBA)];
+
+            let color_blend =
+                vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
+
+            let pipeline_create_info = vk::GraphicsPipelineCreateInfo::default()
+                .layout(pipeline_layout)
+                .rasterization_state(&rasterization)
+                .flags(PipelineCreateFlags::empty())
+                .multisample_state(&multisample)
+                .viewport_state(&viewport_state)
+                .stages(&pipeline_stage_create_infos)
+                .vertex_input_state(&vertex_input_state)
+                .input_assembly_state(&input_assembly_state)
+                .color_blend_state(&color_blend)
+                .push_next(&mut rendering_info);
+
+            let pipeline = device_context
+                .logical_device
+                .create_graphics_pipelines(vk::PipelineCache::null(), &[pipeline_create_info], None)
+                .unwrap()[0];
+
             device_context
                 .logical_device
                 .wait_for_fences(&[frame_context.fences[0]], true, u64::MAX)
@@ -409,6 +506,16 @@ impl VulkanContext {
             device_context
                 .logical_device
                 .reset_fences(&[frame_context.fences[0]])
+                .unwrap();
+
+            let current_command_buffer = frame_context.command_buffers[0];
+
+            let command_buffer_begin_info = vk::CommandBufferBeginInfo::default()
+                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+
+            device_context
+                .logical_device
+                .begin_command_buffer(current_command_buffer, &command_buffer_begin_info)
                 .unwrap();
 
             let (image_index, _suboptimal) = image_context
@@ -421,30 +528,9 @@ impl VulkanContext {
                 )
                 .unwrap();
 
-            device_context
-                .logical_device
-                .reset_command_buffer(
-                    frame_context.command_buffers[0],
-                    vk::CommandBufferResetFlags::RELEASE_RESOURCES,
-                )
-                .unwrap();
+            let swapchain_image = image_context.swapchain_images[image_index as usize];
+            let swapchain_image_view = image_context.sawpchain_image_views[image_index as usize];
 
-            let command_buffer_begin_info = vk::CommandBufferBeginInfo::default()
-                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-
-            device_context
-                .logical_device
-                .begin_command_buffer(frame_context.command_buffers[0], &command_buffer_begin_info)
-                .unwrap();
-
-            let command_buffer = frame_context.command_buffers[0];
-
-            let image = image_context.swapchain_images[image_index as usize];
-            let view = image_context.sawpchain_image_views[image_index as usize];
-            let extent = vk::Extent2D {
-                width: window_width,
-                height: window_height,
-            };
             let subresource_range = vk::ImageSubresourceRange {
                 aspect_mask: vk::ImageAspectFlags::COLOR,
                 base_mip_level: 0,
@@ -454,7 +540,7 @@ impl VulkanContext {
             };
 
             let to_color = vk::ImageMemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
+                .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
                 .src_access_mask(vk::AccessFlags2::NONE)
                 .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
                 .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
@@ -462,7 +548,7 @@ impl VulkanContext {
                 .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                 .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
                 .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                .image(image)
+                .image(swapchain_image)
                 .subresource_range(subresource_range);
 
             let barriers_in = [to_color];
@@ -471,32 +557,46 @@ impl VulkanContext {
 
             device_context
                 .logical_device
-                .cmd_pipeline_barrier2(command_buffer, &dependency_in);
+                .cmd_pipeline_barrier2(current_command_buffer, &dependency_in);
 
             let color_attachments = [vk::RenderingAttachmentInfo::default()
-                .image_view(view)
+                .image_view(swapchain_image_view)
                 .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                 .load_op(vk::AttachmentLoadOp::CLEAR)
-                .store_op(vk::AttachmentStoreOp::STORE)
                 .clear_value(vk::ClearValue {
                     color: vk::ClearColorValue {
-                        float32: [1.0, 0.0, 0.0, 1.0],
+                        float32: [0.1, 0.1, 0.1, 1.0],
                     },
-                })];
+                })
+                .store_op(vk::AttachmentStoreOp::STORE)];
+
             let rendering_info = vk::RenderingInfo::default()
                 .render_area(vk::Rect2D {
                     offset: vk::Offset2D { x: 0, y: 0 },
-                    extent,
+                    extent: vk::Extent2D {
+                        width: window_width,
+                        height: window_height,
+                    },
                 })
                 .layer_count(1)
                 .color_attachments(&color_attachments);
 
             device_context
                 .logical_device
-                .cmd_begin_rendering(command_buffer, &rendering_info);
+                .cmd_begin_rendering(current_command_buffer, &rendering_info);
+
+            device_context.logical_device.cmd_bind_pipeline(
+                current_command_buffer,
+                vk::PipelineBindPoint::GRAPHICS,
+                pipeline,
+            );
             device_context
                 .logical_device
-                .cmd_end_rendering(command_buffer);
+                .cmd_draw(current_command_buffer, 3, 1, 0, 0);
+
+            device_context
+                .logical_device
+                .cmd_end_rendering(current_command_buffer);
 
             let to_present = vk::ImageMemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
@@ -507,7 +607,7 @@ impl VulkanContext {
                 .new_layout(vk::ImageLayout::PRESENT_SRC_KHR)
                 .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
                 .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                .image(image)
+                .image(swapchain_image)
                 .subresource_range(subresource_range);
 
             let barriers_out = [to_present];
@@ -515,24 +615,25 @@ impl VulkanContext {
 
             device_context
                 .logical_device
-                .cmd_pipeline_barrier2(command_buffer, &dependency_out);
+                .cmd_pipeline_barrier2(current_command_buffer, &dependency_out);
 
             device_context
                 .logical_device
-                .end_command_buffer(command_buffer)
+                .end_command_buffer(current_command_buffer)
                 .unwrap();
 
-            let semaphores = [frame_context.image_available_semaphores[0]];
-            let stage_flags = [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
+            let wait_semaphores = [frame_context.image_available_semaphores[0]];
             let signal_semaphores =
                 [frame_context.render_finished_semaphores[image_index as usize]];
+            let stage_flags = [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
 
-            let command_buffers = [command_buffer];
+            let command_buffers = [current_command_buffer];
             let submit = vk::SubmitInfo::default()
-                .wait_semaphores(&semaphores)
+                .wait_semaphores(&wait_semaphores)
                 .wait_dst_stage_mask(&stage_flags)
                 .command_buffers(&command_buffers)
                 .signal_semaphores(&signal_semaphores);
+
             device_context
                 .logical_device
                 .queue_submit(device_context.queue, &[submit], frame_context.fences[0])
@@ -544,6 +645,7 @@ impl VulkanContext {
                 .wait_semaphores(&signal_semaphores)
                 .swapchains(&swapchains)
                 .image_indices(&image_indices);
+
             image_context
                 .swapchain_loader
                 .queue_present(device_context.queue, &present_info)
