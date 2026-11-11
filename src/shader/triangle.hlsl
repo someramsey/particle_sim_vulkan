@@ -15,10 +15,12 @@ VSOut vertexMain(uint vid : SV_VertexID) {
         float3(0, 0, 1)
     };
 
-    VSOut o;
-    o.pos = float4(positions[vid], 0.0, 1.0);
-    o.color = colors[vid];
-    return o;
+    VSOut output = { 
+        float4(positions[vid], 0.0, 1.0), 
+        colors[vid] 
+    };    
+
+    return output;
 }
 
 float4 fragmentMain(VSOut i) : SV_Target {

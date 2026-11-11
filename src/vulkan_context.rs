@@ -141,14 +141,19 @@ impl DeviceContext {
     }
 }
 
-struct ImageContext {
-    swapchain_loader: khr::swapchain::Device,
-    swapchain: vk::SwapchainKHR,
-    swapchain_images: Vec<vk::Image>,
-    sawpchain_image_views: Vec<vk::ImageView>,
+struct SwapchainImageSlot {
+    image: vk::Image,
+    image_view: vk::ImageView,
+    render_finished_semaphore: vk::Semaphore,
 }
 
-impl ImageContext {
+struct SwapchainContext {
+    swapchain_loader: khr::swapchain::Device,
+    swapchain: vk::SwapchainKHR,
+    image_slots: Vec<SwapchainImageSlot>,
+}
+
+impl SwapchainContext {
     pub fn create(
         instance: &ash::Instance,
         device_context: &DeviceContext,
@@ -222,8 +227,8 @@ impl ImageContext {
                 .create_swapchain(&swapchain_create_info, None)
                 .unwrap();
 
-            let swapchain_images = swapchain_loader.get_swapchain_images(swapchain).unwrap();
-            let sawpchain_image_views: Vec<vk::ImageView> = swapchain_images
+            let images = swapchain_loader.get_swapchain_images(swapchain).unwrap();
+            let image_slots = images
                 .iter()
                 .map(|&image| {
                     let create_view_info = vk::ImageViewCreateInfo::default()
@@ -244,36 +249,50 @@ impl ImageContext {
                         })
                         .image(image);
 
-                    device_context
+                    let image_view = device_context
                         .logical_device
                         .create_image_view(&create_view_info, None)
-                        .unwrap()
+                        .unwrap();
+                    let semaphore_create_info = vk::SemaphoreCreateInfo::default();
+
+                    let render_finished_semaphore = device_context
+                        .logical_device
+                        .create_semaphore(&semaphore_create_info, None)
+                        .unwrap();
+
+                    return SwapchainImageSlot {
+                        image,
+                        image_view,
+                        render_finished_semaphore,
+                    };
                 })
                 .collect();
 
-            return ImageContext {
+            return SwapchainContext {
                 swapchain_loader,
                 swapchain,
-                swapchain_images,
-                sawpchain_image_views,
+                image_slots,
             };
         }
     }
 }
 
+struct FrameData {
+    command_buffer: vk::CommandBuffer,
+    in_flight_fence: vk::Fence,
+    image_acquired_semaphore: vk::Semaphore,
+}
+
 struct FrameContext {
     command_pool: vk::CommandPool,
-    command_buffers: Vec<vk::CommandBuffer>,
-    fences: Vec<vk::Fence>,
-    image_available_semaphores: Vec<vk::Semaphore>,
-    render_finished_semaphores: Vec<vk::Semaphore>,
+    frames: Vec<FrameData>,
 }
 
 impl FrameContext {
     pub fn create(
         instance: &ash::Instance,
         device_context: &DeviceContext,
-        image_context: &ImageContext,
+        image_context: &SwapchainContext,
     ) -> Self {
         unsafe {
             let pool_create_info = vk::CommandPoolCreateInfo::default()
@@ -297,43 +316,33 @@ impl FrameContext {
 
             let semaphore_create_info = vk::SemaphoreCreateInfo::default();
 
-            let render_finished_semaphores: Vec<vk::Semaphore> =
-                (0..image_context.sawpchain_image_views.len())
-                    .map(|_| {
-                        device_context
-                            .logical_device
-                            .create_semaphore(&semaphore_create_info, None)
-                            .unwrap()
-                    })
-                    .collect();
-
-            let image_available_semaphores: Vec<vk::Semaphore> = (0..FRAME_COUNT_IN_FLIGHT)
-                .map(|_| {
-                    device_context
-                        .logical_device
-                        .create_semaphore(&semaphore_create_info, None)
-                        .unwrap()
-                })
-                .collect();
-
             let fence_create_info =
                 vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED);
 
-            let fences: Vec<vk::Fence> = (0..FRAME_COUNT_IN_FLIGHT)
-                .map(|_| {
-                    device_context
+            let frames = (0..FRAME_COUNT_IN_FLIGHT)
+                .map(|i| {
+                    let command_buffer = command_buffers[i as usize];
+                    let in_flight_fence = device_context
                         .logical_device
                         .create_fence(&fence_create_info, None)
-                        .unwrap()
+                        .unwrap();
+
+                    let image_acquired_semaphore = device_context
+                        .logical_device
+                        .create_semaphore(&semaphore_create_info, None)
+                        .unwrap();
+
+                    FrameData {
+                        command_buffer,
+                        image_acquired_semaphore,
+                        in_flight_fence,
+                    }
                 })
                 .collect();
 
             return FrameContext {
                 command_pool,
-                command_buffers,
-                fences,
-                image_available_semaphores,
-                render_finished_semaphores,
+                frames,
             };
         }
     }
@@ -342,7 +351,7 @@ impl FrameContext {
 pub struct VulkanContext {
     instance: ash::Instance,
     device_context: DeviceContext,
-    image_context: ImageContext,
+    image_context: SwapchainContext,
     frame_context: FrameContext,
 }
 
@@ -393,7 +402,7 @@ impl VulkanContext {
 
             let device_context = DeviceContext::create(&instance, &surface_loader, surface);
 
-            let image_context = ImageContext::create(
+            let swapchain_context = SwapchainContext::create(
                 &instance,
                 &device_context,
                 &surface_loader,
@@ -402,7 +411,8 @@ impl VulkanContext {
                 window_height,
             );
 
-            let frame_context = FrameContext::create(&instance, &device_context, &image_context);
+            let frame_context =
+                FrameContext::create(&instance, &device_context, &swapchain_context);
 
             const VERT_SPV: &[u8] = include_bytes!("../built_shaders/triangle.vert.spv");
             const FRAG_SPV: &[u8] = include_bytes!("../built_shaders/triangle.frag.spv");
@@ -474,6 +484,7 @@ impl VulkanContext {
             let color_formats = [vk::Format::B8G8R8A8_UNORM];
             let mut rendering_info =
                 vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&color_formats);
+
             let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
                 .blend_enable(false)
                 .color_write_mask(vk::ColorComponentFlags::RGBA)];
@@ -498,38 +509,40 @@ impl VulkanContext {
                 .create_graphics_pipelines(vk::PipelineCache::null(), &[pipeline_create_info], None)
                 .unwrap()[0];
 
+            let current_frame_data = &frame_context.frames[0];
+
             device_context
                 .logical_device
-                .wait_for_fences(&[frame_context.fences[0]], true, u64::MAX)
+                .wait_for_fences(&[current_frame_data.in_flight_fence], true, u64::MAX)
                 .unwrap();
 
             device_context
                 .logical_device
-                .reset_fences(&[frame_context.fences[0]])
+                .reset_fences(&[current_frame_data.in_flight_fence])
                 .unwrap();
-
-            let current_command_buffer = frame_context.command_buffers[0];
 
             let command_buffer_begin_info = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
 
             device_context
                 .logical_device
-                .begin_command_buffer(current_command_buffer, &command_buffer_begin_info)
+                .begin_command_buffer(
+                    current_frame_data.command_buffer,
+                    &command_buffer_begin_info,
+                )
                 .unwrap();
 
-            let (image_index, _suboptimal) = image_context
+            let (image_index, _suboptimal) = swapchain_context
                 .swapchain_loader
                 .acquire_next_image(
-                    image_context.swapchain,
+                    swapchain_context.swapchain,
                     u64::MAX,
-                    frame_context.image_available_semaphores[0],
+                    current_frame_data.image_acquired_semaphore,
                     vk::Fence::null(),
                 )
                 .unwrap();
 
-            let swapchain_image = image_context.swapchain_images[image_index as usize];
-            let swapchain_image_view = image_context.sawpchain_image_views[image_index as usize];
+            let current_swapchain_image_slot = &swapchain_context.image_slots[image_index as usize];
 
             let subresource_range = vk::ImageSubresourceRange {
                 aspect_mask: vk::ImageAspectFlags::COLOR,
@@ -548,7 +561,7 @@ impl VulkanContext {
                 .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                 .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
                 .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                .image(swapchain_image)
+                .image(current_swapchain_image_slot.image)
                 .subresource_range(subresource_range);
 
             let barriers_in = [to_color];
@@ -557,10 +570,10 @@ impl VulkanContext {
 
             device_context
                 .logical_device
-                .cmd_pipeline_barrier2(current_command_buffer, &dependency_in);
+                .cmd_pipeline_barrier2(current_frame_data.command_buffer, &dependency_in);
 
             let color_attachments = [vk::RenderingAttachmentInfo::default()
-                .image_view(swapchain_image_view)
+                .image_view(current_swapchain_image_slot.image_view)
                 .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                 .load_op(vk::AttachmentLoadOp::CLEAR)
                 .clear_value(vk::ClearValue {
@@ -583,20 +596,20 @@ impl VulkanContext {
 
             device_context
                 .logical_device
-                .cmd_begin_rendering(current_command_buffer, &rendering_info);
+                .cmd_begin_rendering(current_frame_data.command_buffer, &rendering_info);
 
             device_context.logical_device.cmd_bind_pipeline(
-                current_command_buffer,
+                current_frame_data.command_buffer,
                 vk::PipelineBindPoint::GRAPHICS,
                 pipeline,
             );
             device_context
                 .logical_device
-                .cmd_draw(current_command_buffer, 3, 1, 0, 0);
+                .cmd_draw(current_frame_data.command_buffer, 3, 1, 0, 0);
 
             device_context
                 .logical_device
-                .cmd_end_rendering(current_command_buffer);
+                .cmd_end_rendering(current_frame_data.command_buffer);
 
             let to_present = vk::ImageMemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
@@ -607,7 +620,7 @@ impl VulkanContext {
                 .new_layout(vk::ImageLayout::PRESENT_SRC_KHR)
                 .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
                 .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                .image(swapchain_image)
+                .image(current_swapchain_image_slot.image)
                 .subresource_range(subresource_range);
 
             let barriers_out = [to_present];
@@ -615,19 +628,18 @@ impl VulkanContext {
 
             device_context
                 .logical_device
-                .cmd_pipeline_barrier2(current_command_buffer, &dependency_out);
+                .cmd_pipeline_barrier2(current_frame_data.command_buffer, &dependency_out);
 
             device_context
                 .logical_device
-                .end_command_buffer(current_command_buffer)
+                .end_command_buffer(current_frame_data.command_buffer)
                 .unwrap();
 
-            let wait_semaphores = [frame_context.image_available_semaphores[0]];
-            let signal_semaphores =
-                [frame_context.render_finished_semaphores[image_index as usize]];
+            let wait_semaphores = [current_frame_data.image_acquired_semaphore];
+            let signal_semaphores = [current_swapchain_image_slot.render_finished_semaphore];
             let stage_flags = [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
 
-            let command_buffers = [current_command_buffer];
+            let command_buffers = [current_frame_data.command_buffer];
             let submit = vk::SubmitInfo::default()
                 .wait_semaphores(&wait_semaphores)
                 .wait_dst_stage_mask(&stage_flags)
@@ -636,17 +648,21 @@ impl VulkanContext {
 
             device_context
                 .logical_device
-                .queue_submit(device_context.queue, &[submit], frame_context.fences[0])
+                .queue_submit(
+                    device_context.queue,
+                    &[submit],
+                    current_frame_data.in_flight_fence,
+                )
                 .unwrap();
 
-            let swapchains = [image_context.swapchain];
+            let swapchains = [swapchain_context.swapchain];
             let image_indices = [image_index];
             let present_info = vk::PresentInfoKHR::default()
                 .wait_semaphores(&signal_semaphores)
                 .swapchains(&swapchains)
                 .image_indices(&image_indices);
 
-            image_context
+            swapchain_context
                 .swapchain_loader
                 .queue_present(device_context.queue, &present_info)
                 .unwrap();
@@ -656,7 +672,7 @@ impl VulkanContext {
             VulkanContext {
                 instance,
                 device_context,
-                image_context,
+                image_context: swapchain_context,
                 frame_context,
             }
         }
