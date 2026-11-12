@@ -1,2 +1,2 @@
-dxc -spirv "-fspv-target-env=vulkan1.3" -T vs_6_0 -E vertexMain ./src/shader/triangle.hlsl -Fo built_shaders/triangle.vert.spv
-dxc -spirv "-fspv-target-env=vulkan1.3" -T ps_6_0 -E fragmentMain ./src/shader/triangle.hlsl -Fo built_shaders/triangle.frag.spv
+dxc -spirv "-fspv-target-env=vulkan1.3" -T vs_6_0 -E vertexMain ./src/shader/circle.hlsl -Fo built_shaders/vert.spv
+dxc -spirv "-fspv-target-env=vulkan1.3" -T ps_6_0 -E fragmentMain ./src/shader/circle.hlsl -Fo built_shaders/frag.spv
