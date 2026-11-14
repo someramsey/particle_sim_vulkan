@@ -64,7 +64,7 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(graphics) = &mut self.state {
-            graphics.simulation.render();
+            graphics.simulation.step();
         }
     }
 

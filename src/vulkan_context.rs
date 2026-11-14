@@ -1,19 +1,45 @@
 use ash::{
     khr,
-    vk::{
-        self, DescriptorSetLayout, Extent2D, ImageMemoryBarrier2, PipelineCreateFlags,
-        PipelineLayoutCreateInfo,
-    },
+    vk::{self, PipelineCreateFlags, PipelineLayoutCreateInfo},
 };
-use std::{ffi::CString, io::Cursor, mem::offset_of, os::raw::c_char, println, sync::Arc};
+use gpu_allocator::vulkan as gpua_vk;
+use std::{io::Cursor, os::raw::c_char};
 use winit::raw_window_handle::{self};
 
+const PARTICLE_COUNT: u32 = 800;
+const WORKGROUP_SIZE: u32 = 64;
+const FIXED_DT: f32 = 1.0 / 100.0;
+const INTERACTION_RADIUS: f32 = 0.2;
+const WORLD_SIZE_X: f32 = 1.0;
+const WORLD_SIZE_Y: f32 = 1.0;
+
 #[repr(C)]
-#[derive(Copy, Clone)]
-struct ShaderParams {
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct PushConstants {
     time: f32,
     aspect: f32,
-    _pad: [f32; 2],
+    deltatime: f32,
+    particle_count: u32,
+    interaction_radius: f32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct Particle {
+    position: [f32; 2],
+    velocity: [f32; 2],
+}
+
+fn populate_particles() -> Vec<Particle> {
+    (0..PARTICLE_COUNT)
+        .map(|_| Particle {
+            position: [
+                rand::random_range(0.0..WORLD_SIZE_X),
+                rand::random_range(0.0..WORLD_SIZE_Y),
+            ],
+            velocity: [0.0, 0.0],
+        })
+        .collect()
 }
 
 pub const FRAME_COUNT_IN_FLIGHT: u32 = 2;
@@ -62,12 +88,14 @@ impl DeviceContext {
         unsafe {
             let device_extension_names = [khr::swapchain::NAME.as_ptr()];
 
+            let mut features11 =
+                vk::PhysicalDeviceVulkan11Features::default().shader_draw_parameters(true);
+
             let mut features12 = vk::PhysicalDeviceVulkan12Features::default()
                 .descriptor_indexing(true)
                 .shader_sampled_image_array_non_uniform_indexing(true)
                 .descriptor_binding_variable_descriptor_count(true)
-                .runtime_descriptor_array(true)
-                .buffer_device_address(true);
+                .runtime_descriptor_array(true);
 
             let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
                 .synchronization2(true)
@@ -81,6 +109,7 @@ impl DeviceContext {
             let device_create_info: vk::DeviceCreateInfo<'_> = vk::DeviceCreateInfo::default()
                 .enabled_extension_names(&device_extension_names)
                 .queue_create_infos(&queue_infos)
+                .push_next(&mut features11)
                 .push_next(&mut features12)
                 .push_next(&mut features13);
 
@@ -102,19 +131,9 @@ impl DeviceContext {
                 .enumerate_physical_devices()
                 .expect("Failed to enumerate physical devices");
 
-            //TODO: filter and rank physical devices
             let physical_device = physical_devices[0];
 
             let physical_device_props = instance.get_physical_device_properties(physical_device);
-
-            // println!(
-            //     "device: {}, {:?}",
-            //     physical_device_props
-            //         .device_name_as_c_str()
-            //         .unwrap()
-            //         .to_string_lossy(),
-            //     physical_device_props.limits.point_size_range
-            // );
 
             let queue_family_index = Self::find_supported_queue_family_index_for_physical_device(
                 instance,
@@ -168,9 +187,7 @@ impl SwapchainContext {
         unsafe {
             let surface_format = surface_loader
                 .get_physical_device_surface_formats(device_context.physical_device, surface)
-                .unwrap()[0]; //TODO: prioritize B8G8R8A8_SRGB
-
-            // println!("surface format {:?}", surface_format);
+                .unwrap()[0];
 
             let surface_capabilities = surface_loader
                 .get_physical_device_surface_capabilities(device_context.physical_device, surface)
@@ -283,7 +300,7 @@ impl SwapchainContext {
 struct FrameSlot {
     command_buffer: vk::CommandBuffer,
     in_flight_fence: vk::Fence,
-    image_acquired_semaphore: vk::Semaphore, //for waiting on the swapchain image acquire
+    image_acquired_semaphore: vk::Semaphore,
 }
 
 struct FrameSlotManager {
@@ -354,17 +371,16 @@ impl FrameSlotManager {
     }
 }
 
-struct PipelineContext {
+struct GraphicalPipelineContext {
     pipeline_layout: vk::PipelineLayout,
     pipeline: vk::Pipeline,
 }
 
-impl PipelineContext {
+impl GraphicalPipelineContext {
     pub fn create(
         device_context: &DeviceContext,
-        window_width: u32,
-        window_height: u32,
-    ) -> PipelineContext {
+        descriptor_set_layout: vk::DescriptorSetLayout,
+    ) -> GraphicalPipelineContext {
         unsafe {
             const VERT_SPV: &[u8] = include_bytes!("../built_shaders/vert.spv");
             const FRAG_SPV: &[u8] = include_bytes!("../built_shaders/frag.spv");
@@ -388,11 +404,12 @@ impl PipelineContext {
             let push_constant_ranges = [vk::PushConstantRange::default()
                 .stage_flags(vk::ShaderStageFlags::VERTEX)
                 .offset(0)
-                .size(std::mem::size_of::<ShaderParams>() as u32)];
+                .size(std::mem::size_of::<PushConstants>() as u32)];
 
+            let set_layouts = [descriptor_set_layout];
             let pipeline_layout_create_info: PipelineLayoutCreateInfo<'_> =
                 PipelineLayoutCreateInfo::default()
-                    .set_layouts(&[])
+                    .set_layouts(&set_layouts)
                     .push_constant_ranges(&push_constant_ranges);
 
             let pipeline_layout = device_context
@@ -413,29 +430,16 @@ impl PipelineContext {
                 vk::PipelineShaderStageCreateInfo::default()
                     .stage(vk::ShaderStageFlags::VERTEX)
                     .module(vert_shader_module)
-                    .name(c"vertexMain"),
+                    .name(c"main"),
                 vk::PipelineShaderStageCreateInfo::default()
                     .stage(vk::ShaderStageFlags::FRAGMENT)
                     .module(frag_shader_module)
-                    .name(c"fragmentMain"),
+                    .name(c"main"),
             ];
 
-            let viewports = [vk::Viewport::default()
-                .width(window_width as f32)
-                .height(window_height as f32)
-                .max_depth(1.0)];
-
-            let scissors = [vk::Rect2D {
-                offset: vk::Offset2D { x: 0, y: 0 },
-                extent: vk::Extent2D {
-                    width: window_width,
-                    height: window_height,
-                },
-            }];
-
             let viewport_state = vk::PipelineViewportStateCreateInfo::default()
-                .viewports(&viewports)
-                .scissors(&scissors);
+                .viewport_count(1)
+                .scissor_count(1);
 
             let vertex_input_state = vk::PipelineVertexInputStateCreateInfo::default();
             let input_assembly_state = vk::PipelineInputAssemblyStateCreateInfo::default()
@@ -452,6 +456,9 @@ impl PipelineContext {
             let color_blend =
                 vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
 
+            let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+            let pipeline_dynamic_state_info =
+                vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
             let pipeline_create_info = vk::GraphicsPipelineCreateInfo::default()
                 .layout(pipeline_layout)
                 .rasterization_state(&rasterization)
@@ -462,6 +469,7 @@ impl PipelineContext {
                 .vertex_input_state(&vertex_input_state)
                 .input_assembly_state(&input_assembly_state)
                 .color_blend_state(&color_blend)
+                .dynamic_state(&pipeline_dynamic_state_info)
                 .push_next(&mut rendering_info);
 
             let pipeline = device_context
@@ -469,10 +477,275 @@ impl PipelineContext {
                 .create_graphics_pipelines(vk::PipelineCache::null(), &[pipeline_create_info], None)
                 .unwrap()[0];
 
-            return PipelineContext {
+            return GraphicalPipelineContext {
                 pipeline,
                 pipeline_layout,
             };
+        }
+    }
+}
+
+struct ParticleStorage {
+    buffers: [vk::Buffer; 2],
+    allocations: Vec<gpua_vk::Allocation>,
+    descriptor_set_layout: vk::DescriptorSetLayout,
+    descriptor_pool: vk::DescriptorPool,
+    descriptor_sets: [vk::DescriptorSet; 2],
+}
+
+impl ParticleStorage {
+    fn create_buffer_with_memory(
+        device: &ash::Device,
+        allocator: &mut gpua_vk::Allocator,
+        size: u64,
+        usage: vk::BufferUsageFlags,
+        location: gpu_allocator::MemoryLocation,
+        name: &str,
+    ) -> (vk::Buffer, gpua_vk::Allocation) {
+        unsafe {
+            let buffer = device
+                .create_buffer(
+                    &vk::BufferCreateInfo::default().usage(usage).size(size),
+                    None,
+                )
+                .unwrap();
+
+            let requirements = device.get_buffer_memory_requirements(buffer);
+
+            let allocation = allocator
+                .allocate(&gpua_vk::AllocationCreateDesc {
+                    name,
+                    linear: true,
+                    requirements,
+                    location,
+                    allocation_scheme: gpua_vk::AllocationScheme::GpuAllocatorManaged,
+                })
+                .unwrap();
+
+            device
+                .bind_buffer_memory(buffer, allocation.memory(), allocation.offset())
+                .unwrap();
+
+            (buffer, allocation)
+        }
+    }
+
+    fn bind_storage_buffer(
+        device: &ash::Device,
+        buffer: vk::Buffer,
+        descriptor_set: vk::DescriptorSet,
+        binding: u32,
+    ) {
+        unsafe {
+            let buffer_info = [vk::DescriptorBufferInfo::default()
+                .buffer(buffer)
+                .offset(0)
+                .range(vk::WHOLE_SIZE)];
+
+            let write = vk::WriteDescriptorSet::default()
+                .buffer_info(&buffer_info)
+                .dst_set(descriptor_set)
+                .dst_binding(binding)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER);
+
+            device.update_descriptor_sets(&[write], &[]);
+        }
+    }
+
+    pub fn create(device_context: &DeviceContext, allocator: &mut gpua_vk::Allocator) -> Self {
+        unsafe {
+            let device = &device_context.logical_device;
+            let size = PARTICLE_COUNT as u64 * size_of::<Particle>() as u64;
+
+            let input_binding = 0;
+            let output_binding = 1;
+
+            let bindings = [
+                vk::DescriptorSetLayoutBinding::default()
+                    .binding(input_binding)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .descriptor_count(1)
+                    .stage_flags(vk::ShaderStageFlags::COMPUTE | vk::ShaderStageFlags::VERTEX),
+                vk::DescriptorSetLayoutBinding::default()
+                    .binding(output_binding)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .descriptor_count(1)
+                    .stage_flags(vk::ShaderStageFlags::COMPUTE | vk::ShaderStageFlags::VERTEX),
+            ];
+
+            let descriptor_set_layout = device
+                .create_descriptor_set_layout(
+                    &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
+                    None,
+                )
+                .unwrap();
+
+            let pool_sizes = [vk::DescriptorPoolSize::default()
+                .ty(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(4)];
+
+            let descriptor_pool = device
+                .create_descriptor_pool(
+                    &vk::DescriptorPoolCreateInfo::default()
+                        .max_sets(2)
+                        .pool_sizes(&pool_sizes),
+                    None,
+                )
+                .unwrap();
+
+            let layouts = [descriptor_set_layout, descriptor_set_layout];
+            let allocated = device
+                .allocate_descriptor_sets(
+                    &vk::DescriptorSetAllocateInfo::default()
+                        .descriptor_pool(descriptor_pool)
+                        .set_layouts(&layouts),
+                )
+                .unwrap();
+
+            let [set_a, set_b]: [vk::DescriptorSet; 2] = allocated.try_into().unwrap();
+
+            let (buffer_a, allocation_a) = Self::create_buffer_with_memory(
+                device,
+                allocator,
+                size,
+                vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+                gpu_allocator::MemoryLocation::GpuOnly,
+                "particles_a",
+            );
+            Self::bind_storage_buffer(device, buffer_a, set_a, input_binding);
+            Self::bind_storage_buffer(device, buffer_a, set_b, output_binding);
+
+            let (buffer_b, allocation_b) = Self::create_buffer_with_memory(
+                device,
+                allocator,
+                size,
+                vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+                gpu_allocator::MemoryLocation::GpuOnly,
+                "particles_b",
+            );
+            Self::bind_storage_buffer(device, buffer_b, set_b, input_binding);
+            Self::bind_storage_buffer(device, buffer_b, set_a, output_binding);
+
+            let (staging_buffer, mut staging_allocation) = Self::create_buffer_with_memory(
+                device,
+                allocator,
+                size,
+                vk::BufferUsageFlags::TRANSFER_SRC,
+                gpu_allocator::MemoryLocation::CpuToGpu,
+                "particles_staging",
+            );
+
+            let particles = populate_particles();
+            let particle_bytes: &[u8] = bytemuck::cast_slice(&particles);
+            staging_allocation.mapped_slice_mut().unwrap()[..particle_bytes.len()]
+                .copy_from_slice(particle_bytes);
+
+            let pool = device
+                .create_command_pool(
+                    &vk::CommandPoolCreateInfo::default()
+                        .flags(vk::CommandPoolCreateFlags::TRANSIENT)
+                        .queue_family_index(device_context.queue_family_index),
+                    None,
+                )
+                .unwrap();
+
+            let command_buffer = device
+                .allocate_command_buffers(
+                    &vk::CommandBufferAllocateInfo::default()
+                        .command_pool(pool)
+                        .level(vk::CommandBufferLevel::PRIMARY)
+                        .command_buffer_count(1),
+                )
+                .unwrap()[0];
+
+            device
+                .begin_command_buffer(
+                    command_buffer,
+                    &vk::CommandBufferBeginInfo::default()
+                        .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+                )
+                .unwrap();
+
+            let regions = [vk::BufferCopy::default().size(size)];
+            device.cmd_copy_buffer(command_buffer, staging_buffer, buffer_a, &regions);
+
+            device.end_command_buffer(command_buffer).unwrap();
+
+            let command_buffers = [command_buffer];
+            let submits = [vk::SubmitInfo::default().command_buffers(&command_buffers)];
+            device
+                .queue_submit(device_context.queue, &submits, vk::Fence::null())
+                .unwrap();
+            device.queue_wait_idle(device_context.queue).unwrap();
+
+            device.destroy_command_pool(pool, None);
+            device.destroy_buffer(staging_buffer, None);
+            allocator.free(staging_allocation).unwrap();
+
+            ParticleStorage {
+                buffers: [buffer_a, buffer_b],
+                allocations: vec![allocation_a, allocation_b],
+                descriptor_set_layout,
+                descriptor_pool,
+                descriptor_sets: [set_a, set_b],
+            }
+        }
+    }
+}
+
+struct ComputePipelineContext {
+    pipeline_layout: vk::PipelineLayout,
+    pipeline: vk::Pipeline,
+}
+
+impl ComputePipelineContext {
+    pub fn create(
+        device_context: &DeviceContext,
+        descriptor_set_layout: vk::DescriptorSetLayout,
+    ) -> Self {
+        unsafe {
+            const COMP_SPV: &[u8] = include_bytes!("../built_shaders/comp.spv");
+
+            let code = ash::util::read_spv(&mut Cursor::new(COMP_SPV)).unwrap();
+            let module = device_context
+                .logical_device
+                .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None)
+                .unwrap();
+
+            let set_layouts = [descriptor_set_layout];
+            let push_constant_ranges = [vk::PushConstantRange::default()
+                .stage_flags(vk::ShaderStageFlags::COMPUTE)
+                .offset(0)
+                .size(std::mem::size_of::<PushConstants>() as u32)];
+
+            let pipeline_layout = device_context
+                .logical_device
+                .create_pipeline_layout(
+                    &PipelineLayoutCreateInfo::default()
+                        .set_layouts(&set_layouts)
+                        .push_constant_ranges(&push_constant_ranges),
+                    None,
+                )
+                .unwrap();
+
+            let stage = vk::PipelineShaderStageCreateInfo::default()
+                .stage(vk::ShaderStageFlags::COMPUTE)
+                .module(module)
+                .name(c"main");
+
+            let info = vk::ComputePipelineCreateInfo::default()
+                .stage(stage)
+                .layout(pipeline_layout);
+
+            let pipeline = device_context
+                .logical_device
+                .create_compute_pipelines(vk::PipelineCache::null(), &[info], None)
+                .unwrap()[0];
+
+            ComputePipelineContext {
+                pipeline_layout,
+                pipeline,
+            }
         }
     }
 }
@@ -482,10 +755,14 @@ pub struct Simulation {
     device_context: DeviceContext,
     swapchain_context: SwapchainContext,
     frame_slot_manager: FrameSlotManager,
-    pipeline_context: PipelineContext,
+    graphical_pipeline_context: GraphicalPipelineContext,
+    compute_context: ComputePipelineContext,
+    particle_storage: ParticleStorage,
+    allocator: gpua_vk::Allocator,
     window_width: u32,
     window_height: u32,
     start_time: std::time::Instant,
+    frame_counter: u64,
 }
 
 impl Simulation {
@@ -504,11 +781,9 @@ impl Simulation {
                 .enabled_layer_names(&layers)
                 .enabled_extension_names(&enabled_extension_names);
 
-            let instance = entry
+            entry
                 .create_instance(&instance_creation_info, None)
-                .expect("Failed to create Vulkan instance");
-
-            return instance;
+                .expect("Failed to create Vulkan instance")
         }
     }
 
@@ -546,44 +821,77 @@ impl Simulation {
 
             let frame_slot_manager = FrameSlotManager::create(&device_context);
 
-            let pipeline_context =
-                PipelineContext::create(&device_context, window_width, window_height);
+            let mut allocator = gpua_vk::Allocator::new(&gpua_vk::AllocatorCreateDesc {
+                instance: instance.clone(),
+                device: device_context.logical_device.clone(),
+                physical_device: device_context.physical_device,
+                buffer_device_address: false,
+                debug_settings: Default::default(),
+                allocation_sizes: Default::default(),
+            })
+            .unwrap();
+
+            let particle_storage = ParticleStorage::create(&device_context, &mut allocator);
+
+            let graphical_pipeline_context = GraphicalPipelineContext::create(
+                &device_context,
+                particle_storage.descriptor_set_layout,
+            );
+
+            let compute_context = ComputePipelineContext::create(
+                &device_context,
+                particle_storage.descriptor_set_layout,
+            );
 
             Simulation {
                 instance,
                 device_context,
                 swapchain_context,
                 frame_slot_manager,
-                pipeline_context,
+                graphical_pipeline_context,
+                compute_context,
+                particle_storage,
+                allocator,
                 window_width,
                 window_height,
                 start_time: std::time::Instant::now(),
+                frame_counter: 0,
             }
         }
     }
 
-    pub fn render(&mut self) {
+    pub fn step(&mut self) {
         unsafe {
-            let current_frame_slot = self.frame_slot_manager.next_frame_slot();
+            let set_index = (self.frame_counter % 2) as usize;
+            self.frame_counter += 1;
 
-            self.device_context
-                .logical_device
-                .wait_for_fences(&[current_frame_slot.in_flight_fence], true, u64::MAX)
+            let (command_buffer, in_flight_fence, image_acquired_semaphore) = {
+                let slot = self.frame_slot_manager.next_frame_slot();
+                (
+                    slot.command_buffer,
+                    slot.in_flight_fence,
+                    slot.image_acquired_semaphore,
+                )
+            };
+
+            let slot_count = self.frame_slot_manager.frame_slots.len();
+            let previous_index =
+                (self.frame_slot_manager.current_frame_slot_index + slot_count - 2) % slot_count;
+            let previous_fence =
+                self.frame_slot_manager.frame_slots[previous_index].in_flight_fence;
+
+            let device = &self.device_context.logical_device;
+
+            device
+                .wait_for_fences(&[in_flight_fence, previous_fence], true, u64::MAX)
                 .unwrap();
+            device.reset_fences(&[in_flight_fence]).unwrap();
 
-            self.device_context
-                .logical_device
-                .reset_fences(&[current_frame_slot.in_flight_fence])
-                .unwrap();
-
-            let command_buffer_begin_info = vk::CommandBufferBeginInfo::default()
-                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-
-            self.device_context
-                .logical_device
+            device
                 .begin_command_buffer(
-                    current_frame_slot.command_buffer,
-                    &command_buffer_begin_info,
+                    command_buffer,
+                    &vk::CommandBufferBeginInfo::default()
+                        .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
                 )
                 .unwrap();
 
@@ -593,13 +901,85 @@ impl Simulation {
                 .acquire_next_image(
                     self.swapchain_context.swapchain,
                     u64::MAX,
-                    current_frame_slot.image_acquired_semaphore,
+                    image_acquired_semaphore,
                     vk::Fence::null(),
                 )
                 .unwrap();
 
             let current_swapchain_image_slot =
                 &self.swapchain_context.image_slots[image_index as usize];
+
+            let time = self.start_time.elapsed().as_secs_f32();
+            let aspect = self.window_width as f32 / self.window_height as f32;
+            let push = PushConstants {
+                time,
+                aspect,
+                deltatime: FIXED_DT,
+                particle_count: PARTICLE_COUNT,
+                interaction_radius: INTERACTION_RADIUS,
+            };
+            let push_bytes = bytemuck::bytes_of(&push);
+
+            let viewports = [vk::Viewport::default()
+                .width(self.window_width as f32)
+                .height(self.window_height as f32)
+                .max_depth(1.0)];
+
+            device.cmd_set_viewport(command_buffer, 0, &viewports);
+
+            let scissors = [vk::Rect2D {
+                offset: vk::Offset2D { x: 0, y: 0 },
+                extent: vk::Extent2D {
+                    width: self.window_width,
+                    height: self.window_height,
+                },
+            }];
+            device.cmd_set_scissor(command_buffer, 0, &scissors);
+
+            device.cmd_bind_pipeline(
+                command_buffer,
+                vk::PipelineBindPoint::COMPUTE,
+                self.compute_context.pipeline,
+            );
+
+            let set = self.particle_storage.descriptor_sets[set_index];
+            let output_buffer = self.particle_storage.buffers[1 - set_index];
+
+            device.cmd_bind_descriptor_sets(
+                command_buffer,
+                vk::PipelineBindPoint::COMPUTE,
+                self.compute_context.pipeline_layout,
+                0,
+                &[set],
+                &[],
+            );
+            device.cmd_push_constants(
+                command_buffer,
+                self.compute_context.pipeline_layout,
+                vk::ShaderStageFlags::COMPUTE,
+                0,
+                push_bytes,
+            );
+            device.cmd_dispatch(
+                command_buffer,
+                PARTICLE_COUNT.div_ceil(WORKGROUP_SIZE),
+                1,
+                1,
+            );
+
+            let buffer_barriers = [vk::BufferMemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::VERTEX_SHADER)
+                .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ)
+                .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                .buffer(output_buffer)
+                .offset(0)
+                .size(vk::WHOLE_SIZE)];
+            let dependency_buffer =
+                vk::DependencyInfo::default().buffer_memory_barriers(&buffer_barriers);
+            device.cmd_pipeline_barrier2(command_buffer, &dependency_buffer);
 
             let subresource_range = vk::ImageSubresourceRange {
                 aspect_mask: vk::ImageAspectFlags::COLOR,
@@ -622,12 +1002,8 @@ impl Simulation {
                 .subresource_range(subresource_range);
 
             let barriers_in = [to_color];
-
             let dependency_in = vk::DependencyInfo::default().image_memory_barriers(&barriers_in);
-
-            self.device_context
-                .logical_device
-                .cmd_pipeline_barrier2(current_frame_slot.command_buffer, &dependency_in);
+            device.cmd_pipeline_barrier2(command_buffer, &dependency_in);
 
             let color_attachments = [vk::RenderingAttachmentInfo::default()
                 .image_view(current_swapchain_image_slot.image_view)
@@ -651,46 +1027,31 @@ impl Simulation {
                 .layer_count(1)
                 .color_attachments(&color_attachments);
 
-            self.device_context
-                .logical_device
-                .cmd_begin_rendering(current_frame_slot.command_buffer, &rendering_info);
+            device.cmd_begin_rendering(command_buffer, &rendering_info);
 
-            self.device_context.logical_device.cmd_bind_pipeline(
-                current_frame_slot.command_buffer,
+            device.cmd_bind_pipeline(
+                command_buffer,
                 vk::PipelineBindPoint::GRAPHICS,
-                self.pipeline_context.pipeline,
+                self.graphical_pipeline_context.pipeline,
             );
-
-            let params = ShaderParams {
-                time: self.start_time.elapsed().as_secs_f32(),
-                aspect: self.window_width as f32 / self.window_height as f32,
-                _pad: [0.0; 2],
-            };
-
-            let params_bytes = std::slice::from_raw_parts(
-                &params as *const ShaderParams as *const u8,
-                std::mem::size_of::<ShaderParams>(),
+            device.cmd_bind_descriptor_sets(
+                command_buffer,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.graphical_pipeline_context.pipeline_layout,
+                0,
+                &[set],
+                &[],
             );
-
-            self.device_context.logical_device.cmd_push_constants(
-                current_frame_slot.command_buffer,
-                self.pipeline_context.pipeline_layout,
+            device.cmd_push_constants(
+                command_buffer,
+                self.graphical_pipeline_context.pipeline_layout,
                 vk::ShaderStageFlags::VERTEX,
                 0,
-                params_bytes,
+                push_bytes,
             );
+            device.cmd_draw(command_buffer, 4, PARTICLE_COUNT, 0, 0);
 
-            self.device_context.logical_device.cmd_draw(
-                current_frame_slot.command_buffer,
-                4,
-                1,
-                0,
-                0,
-            );
-
-            self.device_context
-                .logical_device
-                .cmd_end_rendering(current_frame_slot.command_buffer);
+            device.cmd_end_rendering(command_buffer);
 
             let to_present = vk::ImageMemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
@@ -706,34 +1067,23 @@ impl Simulation {
 
             let barriers_out = [to_present];
             let dependency_out = vk::DependencyInfo::default().image_memory_barriers(&barriers_out);
+            device.cmd_pipeline_barrier2(command_buffer, &dependency_out);
 
-            self.device_context
-                .logical_device
-                .cmd_pipeline_barrier2(current_frame_slot.command_buffer, &dependency_out);
+            device.end_command_buffer(command_buffer).unwrap();
 
-            self.device_context
-                .logical_device
-                .end_command_buffer(current_frame_slot.command_buffer)
-                .unwrap();
-
-            let wait_semaphores = [current_frame_slot.image_acquired_semaphore];
+            let wait_semaphores = [image_acquired_semaphore];
             let signal_semaphores = [current_swapchain_image_slot.render_finished_semaphore];
             let stage_flags = [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
 
-            let command_buffers = [current_frame_slot.command_buffer];
+            let command_buffers = [command_buffer];
             let submit = vk::SubmitInfo::default()
                 .wait_semaphores(&wait_semaphores)
                 .wait_dst_stage_mask(&stage_flags)
                 .command_buffers(&command_buffers)
                 .signal_semaphores(&signal_semaphores);
 
-            self.device_context
-                .logical_device
-                .queue_submit(
-                    self.device_context.queue,
-                    &[submit],
-                    current_frame_slot.in_flight_fence,
-                )
+            device
+                .queue_submit(self.device_context.queue, &[submit], in_flight_fence)
                 .unwrap();
 
             let swapchains = [self.swapchain_context.swapchain];
@@ -747,6 +1097,25 @@ impl Simulation {
                 .swapchain_loader
                 .queue_present(self.device_context.queue, &present_info)
                 .unwrap();
+        }
+    }
+}
+
+impl Drop for Simulation {
+    fn drop(&mut self) {
+        unsafe {
+            let device = &self.device_context.logical_device;
+            device.device_wait_idle().unwrap();
+
+            device.destroy_descriptor_pool(self.particle_storage.descriptor_pool, None);
+            device.destroy_descriptor_set_layout(self.particle_storage.descriptor_set_layout, None);
+
+            for buffer in self.particle_storage.buffers {
+                device.destroy_buffer(buffer, None);
+            }
+            for allocation in self.particle_storage.allocations.drain(..) {
+                self.allocator.free(allocation).unwrap();
+            }
         }
     }
 }

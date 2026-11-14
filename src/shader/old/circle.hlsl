@@ -6,6 +6,12 @@ struct VertexInfo {
 struct ShaderParams {
   float time;
   float aspect;
+  uint64_t storage_address;
+};
+
+struct Particle {
+  float2 position;
+  float2 velocity;
 };
 
 [[vk::push_constant]]
@@ -15,6 +21,10 @@ static const float3 color = float3(1, 0, 0);
 VertexInfo vertexMain(uint vId : SV_VertexID) {
   static const float2 corners[4] = {float2(-1, -1), float2(1, -1),
                                     float2(-1, 1), float2(1, 1)};
+  
+    Particle particle = vk::RawBufferLoad<Particle>(
+        params.storage_address + 0 * sizeof(Particle)
+    );
 
   float radius = 0.5;
   float2 center = float2(0.0, 0.0);
