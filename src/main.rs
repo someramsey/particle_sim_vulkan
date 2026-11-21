@@ -22,6 +22,7 @@ mod device_context;
 mod frame_slot_carousel;
 mod swapchain_context;
 mod renderer;
+mod compute_worker;
 mod simulation;
 
 struct State {

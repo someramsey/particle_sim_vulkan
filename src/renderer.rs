@@ -1,9 +1,11 @@
 use ash::{khr, vk};
-use std::{os::raw::c_char, time::Instant};
-use winit::raw_window_handle;
 
 use crate::{
-    buffer_manager::{Buffer, BufferManager}, device_context::DeviceContext, frame_slot_carousel::FrameSlotCarousel, simulation::{PARTICLE_COUNT, Storage}, swapchain_context::SwapchainContext,
+    compute_worker::PARTICLE_COUNT,
+    device_context::DeviceContext,
+    frame_slot_carousel::FrameSlotCarousel,
+    simulation::Storage,
+    swapchain_context::SwapchainContext,
 };
 
 pub const CLEAR_COLOR: [f32; 4] = [0.1, 0.1, 0.1, 1.0];
