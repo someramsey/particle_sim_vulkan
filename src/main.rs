@@ -9,15 +9,19 @@ use std::{
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
-    event::WindowEvent,
+    event::{WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     raw_window_handle::{HasDisplayHandle, HasWindowHandle},
     window::{Window, WindowButtons, WindowId},
 };
 
-use crate::vulkan_context::Simulation;
+use crate::simulation::Simulation;
 
-mod vulkan_context;
+mod buffer_manager;
+mod device_context;
+mod frame_slot_carousel;
+mod swapchain_context;
+mod simulation;
 
 struct State {
     simulation: Simulation,
@@ -58,9 +62,7 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
-        
-    }
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {}
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(graphics) = &mut self.state {

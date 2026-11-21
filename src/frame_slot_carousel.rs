@@ -1,0 +1,75 @@
+use ash::vk;
+
+use crate::device_context::DeviceContext;
+
+pub const IN_FLIGHT_FRAME_COUNT: usize = 3;
+
+pub struct FrameSlot {
+    pub command_buffer: vk::CommandBuffer,
+    pub in_flight_fence: vk::Fence,
+    pub image_acquired_semaphore: vk::Semaphore,
+}
+
+pub struct FrameSlotCarousel {
+    pub slots: Vec<FrameSlot>,
+    command_pool: vk::CommandPool,
+    slot_index_counter: usize,
+}
+
+impl FrameSlotCarousel {
+    pub fn create(device_context: &DeviceContext) -> Self {
+        let command_pool =
+            device_context.create_command_pool(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
+
+        let slots = device_context
+            .allocate_command_buffers(command_pool, IN_FLIGHT_FRAME_COUNT as u32)
+            .into_iter()
+            .map(|command_buffer| {
+                let in_flight_fence = unsafe {
+                    device_context
+                        .logical_device
+                        .create_fence(
+                            &vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED),
+                            None,
+                        )
+                        .unwrap()
+                };
+
+                let image_acquired_semaphore = unsafe {
+                    device_context
+                        .logical_device
+                        .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
+                        .unwrap()
+                };
+
+                FrameSlot {
+                    command_buffer,
+                    in_flight_fence,
+                    image_acquired_semaphore,
+                }
+            })
+            .collect();
+
+        FrameSlotCarousel {
+            slots,
+            command_pool,
+            slot_index_counter: 0,
+        }
+    }
+
+    pub fn get_next_slot(&mut self) -> &FrameSlot {
+        let slot_index = self.slot_index_counter;
+        self.slot_index_counter = (slot_index + 1) % self.slots.len();
+        &self.slots[slot_index]
+    }
+
+    pub fn destroy(&self, device: &ash::Device) {
+        unsafe {
+            for slot in &self.slots {
+                device.destroy_fence(slot.in_flight_fence, None);
+                device.destroy_semaphore(slot.image_acquired_semaphore, None);
+            }
+            device.destroy_command_pool(self.command_pool, None);
+        }
+    }
+}
