@@ -15,9 +15,15 @@ use winit::{
     window::{Window, WindowButtons, WindowId},
 };
 
-use crate::vulkan_context::Simulation;
+use crate::simulation::Simulation;
 
-mod vulkan_context;
+mod buffer_manager;
+mod compute_worker;
+mod device_context;
+mod frame_slot_carousel;
+mod renderer;
+mod simulation;
+mod swapchain_context;
 
 struct State {
     simulation: Simulation,
@@ -30,6 +36,12 @@ struct App {
 
 const WINDOW_WIDTH: u32 = 1280;
 const WINDOW_HEIGHT: u32 = 720;
+
+impl App {
+    pub fn destroy(self) {
+        self.state.unwrap().simulation.destroy();
+    }
+}
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -58,9 +70,7 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
-        
-    }
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {}
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(graphics) = &mut self.state {
@@ -77,7 +87,11 @@ impl ApplicationHandler for App {
 }
 
 fn main() {
+    let mut app = App { state: None };
+
     let event_loop = EventLoop::new().unwrap();
     event_loop.set_control_flow(ControlFlow::Poll);
-    event_loop.run_app(&mut App { state: None }).unwrap();
+    event_loop.run_app(&mut app).unwrap();
+
+    app.destroy();
 }

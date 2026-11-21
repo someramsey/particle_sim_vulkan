@@ -1,5 +1,15 @@
 import common;
 
+struct PushConstants
+{
+    float deltaTime;
+    uint particleCount;
+    float interactionRadius;
+};
+
+[[vk::push_constant]]
+PushConstants params;
+
 [[vk::binding(0, 0)]]
 StructuredBuffer<Particle> inputParticles;
 
