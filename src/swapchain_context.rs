@@ -1,6 +1,6 @@
 use ash::{khr, vk};
 
-use crate::{device_context::DeviceContext, simulation::COLOR_RANGE};
+use crate::{device_context::DeviceContext, renderer::COLOR_RANGE};
 
 pub struct SwapchainImageSlot {
     pub image: vk::Image,

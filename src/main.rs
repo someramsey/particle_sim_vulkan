@@ -21,6 +21,7 @@ mod buffer_manager;
 mod device_context;
 mod frame_slot_carousel;
 mod swapchain_context;
+mod renderer;
 mod simulation;
 
 struct State {
