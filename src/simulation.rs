@@ -1,5 +1,5 @@
 use ash::{khr, vk};
-use std::{os::raw::c_char, time::Instant};
+use std::os::raw::c_char;
 use winit::raw_window_handle;
 
 use crate::{
@@ -33,7 +33,8 @@ fn populate_particles() -> Vec<Particle> {
 }
 
 pub struct Storage {
-    pub buffers: Option<[Buffer; 2]>,
+    pub buffer_a: Buffer,
+    pub buffer_b: Buffer,
     pub descriptor_set_layout: vk::DescriptorSetLayout,
     pub descriptor_pool: vk::DescriptorPool,
 
@@ -41,7 +42,7 @@ pub struct Storage {
 }
 
 impl Storage {
-    fn repoint_descriptors_to_buffer(
+    fn point_descriptors_to_buffer(
         device: &ash::Device,
         set: vk::DescriptorSet,
         binding: u32,
@@ -77,13 +78,6 @@ impl Storage {
         });
 
         let (descriptor_pool, descriptor_set_layout, descriptor_sets) = unsafe {
-            let layout = logical_device
-                .create_descriptor_set_layout(
-                    &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
-                    None,
-                )
-                .unwrap();
-
             let pool_sizes = [vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::STORAGE_BUFFER)
                 .descriptor_count(4)];
@@ -93,6 +87,13 @@ impl Storage {
                     &vk::DescriptorPoolCreateInfo::default()
                         .max_sets(2)
                         .pool_sizes(&pool_sizes),
+                    None,
+                )
+                .unwrap();
+
+            let layout = logical_device
+                .create_descriptor_set_layout(
+                    &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
                     None,
                 )
                 .unwrap();
@@ -127,57 +128,70 @@ impl Storage {
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
         );
 
-        let mut staging_buffer = buffer_manager.create_buffer(
-            &device_context,
-            "Staging",
-            size,
-            gpu_allocator::MemoryLocation::CpuToGpu,
-            vk::BufferUsageFlags::TRANSFER_SRC,
-        );
+        let init_descriptor_set =
+            |descriptor_set: vk::DescriptorSet, input_buffer: &Buffer, output_buffer: &Buffer| {
+                let base_buffer_info = vk::DescriptorBufferInfo::default()
+                    .offset(0)
+                    .range(vk::WHOLE_SIZE);
 
-        let particles = populate_particles();
-        let particle_bytes: &[u8] = bytemuck::cast_slice(&particles);
+                let input_buffer_info = [base_buffer_info.clone().buffer(input_buffer.handle)];
+                let output_buffer_info = [base_buffer_info.clone().buffer(output_buffer.handle)];
 
-        staging_buffer.write_from_slice(particle_bytes);
+                let base_info = vk::WriteDescriptorSet::default()
+                    .dst_set(descriptor_set)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER);
 
-        Self::upload_staging_buffer(
-            device_context,
-            buffer_manager,
-            &staging_buffer,
-            &buffer_a,
-            size,
-        );
+                let input_binding_write_info = base_info
+                    .clone()
+                    .dst_binding(INPUT_BINDING)
+                    .buffer_info(&input_buffer_info);
 
-        buffer_manager.destroy_buffer(device_context, staging_buffer);
+                let output_binding_write_info = base_info
+                    .clone()
+                    .dst_binding(OUTPUT_BINDING)
+                    .buffer_info(&output_buffer_info);
 
-        let buffers = [buffer_a, buffer_b];
+                unsafe {
+                    logical_device.update_descriptor_sets(
+                        &[input_binding_write_info, output_binding_write_info],
+                        &[],
+                    )
+                };
+            };
 
-        for i in 0..2 {
-            Self::repoint_descriptors_to_buffer(
-                logical_device,
-                descriptor_sets[i],
-                INPUT_BINDING,
-                buffers[i].handle,
+        init_descriptor_set(descriptor_sets[0], &buffer_a, &buffer_b);
+        init_descriptor_set(descriptor_sets[1], &buffer_b, &buffer_a);
+
+        {
+            let mut staging_buffer = buffer_manager.create_buffer(
+                &device_context,
+                "Staging",
+                size,
+                gpu_allocator::MemoryLocation::CpuToGpu,
+                vk::BufferUsageFlags::TRANSFER_SRC,
             );
-            Self::repoint_descriptors_to_buffer(
-                logical_device,
-                descriptor_sets[i],
-                OUTPUT_BINDING,
-                buffers[1 - i].handle,
-            );
+
+            let particles = populate_particles();
+            let particle_bytes: &[u8] = bytemuck::cast_slice(&particles);
+
+            staging_buffer.write_from_slice(particle_bytes);
+
+            Self::upload_staging_buffer(device_context, &staging_buffer, &buffer_a, size);
+
+            buffer_manager.destroy_buffer(device_context, staging_buffer);
         }
 
         Storage {
             descriptor_pool,
             descriptor_set_layout,
             descriptor_sets,
-            buffers: Some(buffers),
+            buffer_a,
+            buffer_b,
         }
     }
 
     fn upload_staging_buffer(
         device_context: &DeviceContext,
-        buffer_manager: &mut BufferManager,
         staging_buffer: &Buffer,
         buffer_a: &Buffer,
         size: u64,
@@ -236,7 +250,7 @@ impl Storage {
         }
     }
 
-    pub fn destroy(&mut self, device_context: &DeviceContext, buffer_manager: &mut BufferManager) {
+    pub fn destroy(self, device_context: &DeviceContext, buffer_manager: &mut BufferManager) {
         unsafe {
             device_context
                 .logical_device
@@ -246,9 +260,8 @@ impl Storage {
                 .destroy_descriptor_set_layout(self.descriptor_set_layout, None);
         }
 
-        for buffer in self.buffers.take().unwrap() {
-            buffer_manager.destroy_buffer(device_context, buffer);
-        }
+        buffer_manager.destroy_buffer(device_context, self.buffer_a);
+        buffer_manager.destroy_buffer(device_context, self.buffer_b);
     }
 }
 
@@ -352,17 +365,14 @@ impl Simulation {
                 .descriptor_set_from_direction(self.compute_worker.direction.invert()),
         );
     }
-}
 
-impl Drop for Simulation {
-    fn drop(&mut self) {
+    pub fn destroy(mut self) {
         let device = &self.device_context.logical_device;
         unsafe { device.device_wait_idle().unwrap() };
 
         self.frame_slot_carousel.destroy(device);
         self.compute_worker.destroy(device);
         self.renderer.destroy(device);
-
         self.storage
             .destroy(&self.device_context, &mut self.buffer_manager);
 
