@@ -266,15 +266,14 @@ impl Storage {
 }
 
 pub struct Simulation {
-    instance: ash::Instance,
-    device_context: DeviceContext,
-
-    buffer_manager: BufferManager,
-
-    storage: Storage,
-    renderer: Renderer,
     frame_slot_carousel: FrameSlotCarousel, //todo: move into renderer
+    renderer: Renderer,
     compute_worker: ComputeWorker,
+    storage: Storage,
+    buffer_manager: BufferManager,
+    device_context: DeviceContext,
+    entry: ash::Entry,
+    instance: ash::Instance,
 }
 
 impl Simulation {
@@ -344,6 +343,7 @@ impl Simulation {
 
             Simulation {
                 instance,
+                entry,
                 device_context,
                 buffer_manager,
                 storage,
@@ -375,6 +375,8 @@ impl Simulation {
         self.renderer.destroy(device);
         self.storage
             .destroy(&self.device_context, &mut self.buffer_manager);
+
+        drop(self.buffer_manager);
 
         self.device_context.destroy();
         unsafe { self.instance.destroy_instance(None) };
