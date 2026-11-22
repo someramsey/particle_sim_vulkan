@@ -117,6 +117,33 @@ impl DeviceContext {
         }
     }
 
+    pub fn create_descriptor_set_layout(
+        &self,
+        info: &vk::DescriptorSetLayoutCreateInfo,
+    ) -> vk::DescriptorSetLayout {
+        unsafe {
+            self.logical_device
+                .create_descriptor_set_layout(info, None)
+                .unwrap()
+        }
+    }
+
+    pub fn allocate_descriptor_sets(
+        &self,
+        descriptor_pool: vk::DescriptorPool,
+        layouts: &[vk::DescriptorSetLayout],
+    ) -> Vec<vk::DescriptorSet> {
+        unsafe {
+            self.logical_device
+                .allocate_descriptor_sets(
+                    &vk::DescriptorSetAllocateInfo::default()
+                        .descriptor_pool(descriptor_pool)
+                        .set_layouts(&layouts),
+                )
+                .unwrap()
+        }
+    }
+
     pub fn create_command_pool(&self, flags: vk::CommandPoolCreateFlags) -> vk::CommandPool {
         let info = vk::CommandPoolCreateInfo::default()
             .flags(flags)

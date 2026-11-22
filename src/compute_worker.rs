@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use ash::vk;
 
-use crate::{device_context::DeviceContext, simulation::Storage};
+use crate::{device_context::DeviceContext, storage::Storage};
 
 const MAX_SIM_DT: f32 = 1.0 / 20.0;
 const WORKGROUP_SIZE: u32 = 64;

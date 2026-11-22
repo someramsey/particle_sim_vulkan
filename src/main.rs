@@ -23,6 +23,7 @@ mod device_context;
 mod frame_slot_carousel;
 mod renderer;
 mod simulation;
+mod storage;
 mod swapchain_context;
 
 struct State {

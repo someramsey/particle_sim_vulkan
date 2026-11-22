@@ -4,7 +4,7 @@ use crate::{
     compute_worker::PARTICLE_COUNT,
     device_context::DeviceContext,
     frame_slot_carousel::FrameSlotCarousel,
-    simulation::Storage,
+    storage::Storage,
     swapchain_context::SwapchainContext,
 };
 
