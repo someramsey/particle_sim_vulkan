@@ -2,19 +2,23 @@ use std::time::Instant;
 
 use ash::vk;
 
-use crate::{device_context::DeviceContext, storage::Storage};
+use crate::{
+    device_context::DeviceContext,
+    storage::{CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, Storage, TOTAL_CAPACITY},
+};
 
 const MAX_SIM_DT: f32 = 1.0 / 20.0;
 const WORKGROUP_SIZE: u32 = 64;
-pub const PARTICLE_COUNT: u32 = 2_000;
-pub const INTERACTION_RADIUS: f32 = 0.02;
+pub const INTERACTION_RADIUS: f32 = 12.0;
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct ComputePushConstants {
     deltatime: f32,
-    particle_count: u32,
+    cell_size: f32,
     interaction_radius: f32,
+    grid_length: u32,
+    cell_capacity: u32,
 }
 
 #[derive(Copy, Clone)]
@@ -43,6 +47,7 @@ pub struct ComputeWorker {
     pub direction: Direction,
 
     pub last_submit: Instant,
+    pub step_in_flight: bool,
 }
 
 impl ComputeWorker {
@@ -74,6 +79,7 @@ impl ComputeWorker {
             direction: Direction::Forward,
             is_done_fence,
             last_submit: Instant::now(),
+            step_in_flight: false,
         }
     }
 
@@ -127,8 +133,8 @@ impl ComputeWorker {
             .min(MAX_SIM_DT)
     }
 
+    //TODO: implement chunking
     pub fn step(&mut self, device_context: &DeviceContext, storage: &Storage) {
-        //TODO: implement chunking
         let device = &device_context.logical_device;
 
         unsafe {
@@ -139,14 +145,23 @@ impl ComputeWorker {
                 return;
             }
         };
+
+        if self.step_in_flight {
+            self.direction = self.direction.invert();
+        }
+
         let now = Instant::now();
 
         let push_constants = ComputePushConstants {
             deltatime: self.delta_time(now),
-            particle_count: PARTICLE_COUNT,
+            cell_size: CELL_SIZE,
             interaction_radius: INTERACTION_RADIUS,
+            grid_length: GRID_LENGTH,
+            cell_capacity: CELL_CAPACITY,
         };
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
+
+        let output_counts = storage.output_counts_from_direction(self.direction);
 
         unsafe {
             let info = vk::CommandBufferBeginInfo::default()
@@ -154,6 +169,49 @@ impl ComputeWorker {
             device
                 .begin_command_buffer(self.command_buffer, &info)
                 .unwrap();
+
+            let before_fill = [vk::MemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::VERTEX_SHADER )
+                .src_access_mask(
+                    vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                )
+                .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+                .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)];
+            device.cmd_pipeline_barrier2(
+                self.command_buffer,
+                &vk::DependencyInfo::default().memory_barriers(&before_fill),
+            );
+
+            device.cmd_fill_buffer(
+                self.command_buffer,
+                output_counts.handle,
+                0,
+                vk::WHOLE_SIZE,
+                0,
+            );
+            device.cmd_fill_buffer(
+                self.command_buffer,
+                storage.arrival_counts_buffer.handle,
+                0,
+                vk::WHOLE_SIZE,
+                0,
+            );
+
+            let before_dispatch = [vk::MemoryBarrier2::default()
+                .src_stage_mask(
+                    vk::PipelineStageFlags2::TRANSFER | vk::PipelineStageFlags2::COMPUTE_SHADER,
+                )
+                .src_access_mask(
+                    vk::AccessFlags2::TRANSFER_WRITE | vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                )
+                .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                .dst_access_mask(
+                    vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                )];
+            device.cmd_pipeline_barrier2(
+                self.command_buffer,
+                &vk::DependencyInfo::default().memory_barriers(&before_dispatch),
+            );
 
             device.cmd_bind_pipeline(
                 self.command_buffer,
@@ -177,7 +235,7 @@ impl ComputeWorker {
             );
             device.cmd_dispatch(
                 self.command_buffer,
-                PARTICLE_COUNT.div_ceil(WORKGROUP_SIZE),
+                TOTAL_CAPACITY.div_ceil(WORKGROUP_SIZE),
                 1,
                 1,
             );
@@ -185,13 +243,12 @@ impl ComputeWorker {
 
             let command_buffers = [self.command_buffer];
             let submit = vk::SubmitInfo::default().command_buffers(&command_buffers);
-
             device
                 .queue_submit(device_context.queue, &[submit], self.is_done_fence)
                 .unwrap();
         }
 
-        self.direction = self.direction.invert();
+        self.step_in_flight = true;
         self.last_submit = now;
     }
 

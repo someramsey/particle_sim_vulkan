@@ -3,8 +3,10 @@ import common;
 struct PushConstants
 {
     float deltaTime;
-    uint particleCount;
+    float cellSize;
     float interactionRadius;
+    uint gridLength;
+    uint cellCapacity;
 };
 
 [[vk::push_constant]]
@@ -12,63 +14,143 @@ PushConstants params;
 
 [[vk::binding(0, 0)]]
 StructuredBuffer<Particle> inputParticles;
-
 [[vk::binding(1, 0)]]
+StructuredBuffer<uint> inputCounts;
+[[vk::binding(2, 0)]]
 RWStructuredBuffer<Particle> outputParticles;
+[[vk::binding(3, 0)]]
+RWStructuredBuffer<uint> outputCounts;
+[[vk::binding(4, 0)]]
+RWStructuredBuffer<uint> arrivalCounts;
 
-static const float REPULSION = 1.0;
-static const float DAMPING = 0.99;
+static const float REPULSION = 400.0;
+static const float DAMPING = 0.995;
+static const float MAX_STEP_FRACTION = 150;
+static const float WALL_MARGIN = 0.001;
+
+uint populationOf(uint cellIndex)
+{
+    return min(inputCounts[cellIndex], params.cellCapacity);
+}
+
+uint cellIndexOf(int2 cellCoordinate)
+{
+    return uint(cellCoordinate.y) * params.gridLength + uint(cellCoordinate.x);
+}
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void computeMain(uint3 tid: SV_DispatchThreadID)
+void main(uint3 dispatchThreadId: SV_DispatchThreadID)
 {
-    uint i = tid.x;
-    if (i >= params.particleCount)
+    uint slotIndex = dispatchThreadId.x;
+    uint totalCellCount = params.gridLength * params.gridLength;
+    if (slotIndex >= totalCellCount * params.cellCapacity)
         return;
 
-    Particle self = inputParticles[i];
-    float2 force = float2(0.0, 0.0);
+    uint ownCellIndex = slotIndex / params.cellCapacity;
+    uint ownSlotInCell = slotIndex % params.cellCapacity;
+    if (ownSlotInCell >= populationOf(ownCellIndex))
+        return;
 
-    for (uint j = 0; j < params.particleCount; j++)
+    Particle self = inputParticles[slotIndex];
+
+    int gridLength = int(params.gridLength);
+    int2 ownCell = int2(ownCellIndex % params.gridLength, ownCellIndex / params.gridLength);
+    float worldSize = float(gridLength) * params.cellSize;
+
+    float2 totalForce = float2(100.0, 0.0);
+
+    for (int cellOffsetY = -1; cellOffsetY <= 1; cellOffsetY++)
     {
-        if (j == i)
-            continue;
-        float2 d = self.position - inputParticles[j].position;
-        float dist = length(d);
-        if (dist > 0.0 && dist < params.interactionRadius)
+        for (int cellOffsetX = -1; cellOffsetX <= 1; cellOffsetX++)
         {
-            float falloff = 1.0 - dist / params.interactionRadius;
-            force += (d / dist) * falloff;
+            int2 unwrappedNeighbourCell = ownCell + int2(cellOffsetX, cellOffsetY);
+
+            int2 wrapCount = int2(0, 0);
+            if (unwrappedNeighbourCell.x < 0)
+                wrapCount.x = -1;
+            if (unwrappedNeighbourCell.x >= gridLength)
+                wrapCount.x = 1;
+            if (unwrappedNeighbourCell.y < 0)
+                wrapCount.y = -1;
+            if (unwrappedNeighbourCell.y >= gridLength)
+                wrapCount.y = 1;
+
+            int2 neighbourCell = unwrappedNeighbourCell - wrapCount * gridLength;
+            float2 seamShift = float2(wrapCount) * worldSize;
+
+            uint neighbourCellIndex = cellIndexOf(neighbourCell);
+            uint neighbourPopulation = populationOf(neighbourCellIndex);
+            uint neighbourFirstSlot = neighbourCellIndex * params.cellCapacity;
+
+            for (uint neighbourSlotInCell = 0; neighbourSlotInCell < neighbourPopulation; neighbourSlotInCell++)
+            {
+                uint otherSlotIndex = neighbourFirstSlot + neighbourSlotInCell;
+                if (otherSlotIndex == slotIndex)
+                    continue;
+
+                Particle other = inputParticles[otherSlotIndex];
+
+                float2 vectorToOther = (other.position + seamShift) - self.position;
+                float distanceToOther = length(vectorToOther);
+
+                if (distanceToOther > 0.0 && distanceToOther < params.interactionRadius)
+                {
+                    float repulsionStrength = REPULSION * (1.0 - distanceToOther / params.interactionRadius);
+                    totalForce -= (vectorToOther / distanceToOther) * repulsionStrength;
+                }
+            }
         }
     }
 
-    float2 vel = (self.velocity + force * REPULSION * params.deltaTime) * DAMPING;
-    float2 pos = self.position + vel * params.deltaTime;
+    float2 newVelocity = (self.velocity + totalForce * params.deltaTime) * DAMPING;
+    float2 displacement = newVelocity * params.deltaTime;
 
-    if (pos.x < 0.0)
+    float maxDisplacement = MAX_STEP_FRACTION * params.interactionRadius;
+    float displacementLength = length(displacement);
+    if (displacementLength > maxDisplacement)
     {
-        pos.x = -pos.x;
-        vel.x = -vel.x;
+        float scale = maxDisplacement / displacementLength;
+        displacement *= scale;
+        newVelocity *= scale;
     }
-    if (pos.x > 1.0)
+
+    float2 newPosition = self.position + displacement;
+
+    if (newPosition.x < 0.0)
+        newPosition.x += worldSize;
+    if (newPosition.y < 0.0)
+        newPosition.y += worldSize;
+
+    if (newPosition.x >= worldSize)
+        newPosition.x -= worldSize;
+    if (newPosition.y >= worldSize)
+        newPosition.y -= worldSize;
+
+    int2 newCell = int2(newPosition / params.cellSize);
+    newCell = clamp(newCell, int2(0, 0), int2(gridLength - 1, gridLength - 1));
+    uint newCellIndex = cellIndexOf(newCell);
+
+    if (newCellIndex != ownCellIndex)
     {
-        pos.x = 2.0 - pos.x;
-        vel.x = -vel.x;
+        uint arrivalTicket;
+        InterlockedAdd(arrivalCounts[newCellIndex], 1, arrivalTicket);
+
+        uint freeSlotsAtStepStart = params.cellCapacity - populationOf(newCellIndex);
+        if (arrivalTicket >= freeSlotsAtStepStart)
+        {
+            float2 ownCellMin = float2(ownCell) * params.cellSize;
+            float2 ownCellMax = ownCellMin + params.cellSize * 0.999;
+            newPosition = clamp(newPosition, ownCellMin, ownCellMax);
+            newCellIndex = ownCellIndex;
+        }
     }
-    if (pos.y < 0.0)
-    {
-        pos.y = -pos.y;
-        vel.y = -vel.y;
-    }
-    if (pos.y > 1.0)
-    {
-        pos.y = 2.0 - pos.y;
-        vel.y = -vel.y;
-    }
+
+    uint claimedSlot;
+    InterlockedAdd(outputCounts[newCellIndex], 1, claimedSlot);
 
     Particle result;
-    result.position = pos;
-    result.velocity = vel;
-    outputParticles[i] = result;
+    result.position = newPosition;
+    result.velocity = newVelocity;
+    outputParticles[newCellIndex * params.cellCapacity + claimedSlot] = result;
 }

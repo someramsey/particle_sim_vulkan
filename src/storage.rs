@@ -1,10 +1,18 @@
+use std::println;
+
 use ash::vk;
 
 use crate::{
     buffer_manager::{Buffer, BufferManager},
-    compute_worker::{Direction, PARTICLE_COUNT},
+    compute_worker::Direction,
     device_context::DeviceContext,
 };
+
+pub const CELL_SIZE: f32 = 16.0;
+pub const CELL_CAPACITY: u32 = 256;
+pub const GRID_LENGTH: u32 = 20;
+pub const TOTAL_CELL_COUNT: u32 = GRID_LENGTH * GRID_LENGTH;
+pub const TOTAL_CAPACITY: u32 = TOTAL_CELL_COUNT * CELL_CAPACITY;
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -13,18 +21,42 @@ struct Particle {
     velocity: [f32; 2],
 }
 
-fn populate_particles() -> Vec<Particle> {
-    (0..PARTICLE_COUNT)
-        .map(|_| Particle {
-            position: [rand::random_range(0.0..1.0), rand::random_range(0.0..1.0)],
+const INITIAL_FILL: u32 = 30;
+
+fn populate_cells() -> (Vec<Particle>, Vec<u32>) {
+    let mut particles = vec![
+        Particle {
+            position: [0.0, 0.0],
             velocity: [0.0, 0.0],
-        })
-        .collect()
+        };
+        TOTAL_CAPACITY as usize
+    ];
+    let counts = vec![INITIAL_FILL; TOTAL_CELL_COUNT as usize];
+
+    for cell_y in 0..GRID_LENGTH {
+        for cell_x in 0..GRID_LENGTH {
+            let cell_index = cell_y * GRID_LENGTH + cell_x;
+
+            for slot in 0..INITIAL_FILL {
+                particles[(cell_index * CELL_CAPACITY + slot) as usize] = Particle {
+                    position: [
+                        (cell_x as f32 + rand::random_range(0.0..1.0)) * CELL_SIZE,
+                        (cell_y as f32 + rand::random_range(0.0..1.0)) * CELL_SIZE,
+                    ],
+                    velocity: [0.0, 0.0],
+                };
+            }
+        }
+    }
+    (particles, counts)
 }
 
 pub struct Storage {
-    pub buffer_a: Buffer,
-    pub buffer_b: Buffer,
+    pub particles_buffer_a: Buffer,
+    pub counts_buffer_a: Buffer,
+    pub particles_buffer_b: Buffer,
+    pub counts_buffer_b: Buffer,
+    pub arrival_counts_buffer: Buffer,
 
     pub descriptor_set_layout: vk::DescriptorSetLayout,
     pub forwards_set: vk::DescriptorSet,
@@ -34,10 +66,16 @@ pub struct Storage {
 }
 
 impl Storage {
+    pub fn output_counts_from_direction(&self, direction: Direction) -> &Buffer {
+        match direction {
+            Direction::Forward => &self.counts_buffer_b,
+            Direction::Backward => &self.counts_buffer_a,
+        }
+    }
     pub fn create(device_context: &DeviceContext, buffer_manager: &mut BufferManager) -> Self {
         let descriptor_pool_sizes = [vk::DescriptorPoolSize::default()
             .ty(vk::DescriptorType::STORAGE_BUFFER)
-            .descriptor_count(4)];
+            .descriptor_count(10)];
 
         let descriptor_pool = unsafe {
             device_context
@@ -51,8 +89,11 @@ impl Storage {
                 .unwrap()
         };
 
-        const INPUT_BINDING: u32 = 0;
-        const OUTPUT_BINDING: u32 = 1;
+        const INPUT_PARTICLES_BINDING: u32 = 0;
+        const INPUT_COUNTS_BINDING: u32 = 1;
+        const OUTPUT_PARTICLES_BINDING: u32 = 2;
+        const OUTPUT_COUNTS_BINDING: u32 = 3;
+        const ARRIVAL_COUNTS_BINDING: u32 = 4;
 
         let base_layout_binding = vk::DescriptorSetLayoutBinding::default()
             .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
@@ -60,8 +101,11 @@ impl Storage {
             .stage_flags(vk::ShaderStageFlags::COMPUTE | vk::ShaderStageFlags::VERTEX);
 
         let bindings = [
-            base_layout_binding.binding(INPUT_BINDING),
-            base_layout_binding.binding(OUTPUT_BINDING),
+            base_layout_binding.binding(INPUT_PARTICLES_BINDING),
+            base_layout_binding.binding(INPUT_COUNTS_BINDING),
+            base_layout_binding.binding(OUTPUT_PARTICLES_BINDING),
+            base_layout_binding.binding(OUTPUT_COUNTS_BINDING),
+            base_layout_binding.binding(ARRIVAL_COUNTS_BINDING),
         ];
 
         let descriptor_set_layout = device_context.create_descriptor_set_layout(
@@ -74,82 +118,154 @@ impl Storage {
             .try_into()
             .unwrap();
 
-        let buffer_size = PARTICLE_COUNT as u64 * size_of::<Particle>() as u64;
+        let particle_buffer_size: u64 = TOTAL_CAPACITY as u64 * size_of::<Particle>() as u64;
+        let counts_buffer_size: u64 = TOTAL_CELL_COUNT as u64 * size_of::<u32>() as u64;
 
-        let buffer_a = buffer_manager.create_buffer(
+        let particles_buffer_a = buffer_manager.create_buffer(
             device_context,
-            "A",
-            buffer_size,
+            "Particles A",
+            particle_buffer_size,
             gpu_allocator::MemoryLocation::GpuOnly,
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
         );
 
-        let buffer_b = buffer_manager.create_buffer(
+        let counts_buffer_a = buffer_manager.create_buffer(
             device_context,
-            "B",
-            buffer_size,
+            "Counts A",
+            counts_buffer_size,
+            gpu_allocator::MemoryLocation::GpuOnly,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        );
+
+        let particles_buffer_b = buffer_manager.create_buffer(
+            device_context,
+            "Particles B",
+            particle_buffer_size,
+            gpu_allocator::MemoryLocation::GpuOnly,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        );
+
+        let counts_buffer_b = buffer_manager.create_buffer(
+            device_context,
+            "Counts B",
+            counts_buffer_size,
+            gpu_allocator::MemoryLocation::GpuOnly,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+        );
+
+        let arrival_counts_buffer = buffer_manager.create_buffer(
+            device_context,
+            "Arrival Counts",
+            counts_buffer_size,
             gpu_allocator::MemoryLocation::GpuOnly,
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
         );
 
         let init_descriptor_set =
-            |descriptor_set: vk::DescriptorSet, input_buffer: &Buffer, output_buffer: &Buffer| {
+            |descriptor_set: vk::DescriptorSet,
+             input_particles_buffer: &Buffer,
+             input_counts_buffer: &Buffer,
+             output_particles_buffer: &Buffer,
+             output_counts_buffer: &Buffer| {
                 let base_buffer_info = vk::DescriptorBufferInfo::default()
                     .offset(0)
                     .range(vk::WHOLE_SIZE);
 
-                let input_buffer_info = [base_buffer_info.clone().buffer(input_buffer.handle)];
-                let output_buffer_info = [base_buffer_info.clone().buffer(output_buffer.handle)];
-
-                let base_info = vk::WriteDescriptorSet::default()
+                let base_write_info = vk::WriteDescriptorSet::default()
                     .dst_set(descriptor_set)
                     .descriptor_type(vk::DescriptorType::STORAGE_BUFFER);
 
-                let input_binding_write_info = base_info
-                    .clone()
-                    .dst_binding(INPUT_BINDING)
-                    .buffer_info(&input_buffer_info);
-
-                let output_binding_write_info = base_info
-                    .clone()
-                    .dst_binding(OUTPUT_BINDING)
-                    .buffer_info(&output_buffer_info);
-
                 unsafe {
                     device_context.logical_device.update_descriptor_sets(
-                        &[input_binding_write_info, output_binding_write_info],
+                        &[
+                            base_write_info
+                                .dst_binding(INPUT_PARTICLES_BINDING)
+                                .buffer_info(&[
+                                    base_buffer_info.buffer(input_particles_buffer.handle)
+                                ]),
+                            base_write_info
+                                .dst_binding(INPUT_COUNTS_BINDING)
+                                .buffer_info(
+                                    &[base_buffer_info.buffer(input_counts_buffer.handle)],
+                                ),
+                            base_write_info
+                                .dst_binding(OUTPUT_PARTICLES_BINDING)
+                                .buffer_info(&[
+                                    base_buffer_info.buffer(output_particles_buffer.handle)
+                                ]),
+                            base_write_info
+                                .dst_binding(OUTPUT_COUNTS_BINDING)
+                                .buffer_info(&[
+                                    base_buffer_info.buffer(output_counts_buffer.handle)
+                                ]),
+                            base_write_info
+                                .dst_binding(ARRIVAL_COUNTS_BINDING)
+                                .buffer_info(&[
+                                    base_buffer_info.buffer(arrival_counts_buffer.handle)
+                                ]),
+                        ],
                         &[],
                     )
                 };
             };
 
-        init_descriptor_set(forwards_set, &buffer_a, &buffer_b);
-        init_descriptor_set(backwards_set, &buffer_b, &buffer_a);
+        init_descriptor_set(
+            forwards_set,
+            &particles_buffer_a,
+            &counts_buffer_a,
+            &particles_buffer_b,
+            &counts_buffer_b,
+        );
+        init_descriptor_set(
+            backwards_set,
+            &particles_buffer_b,
+            &counts_buffer_b,
+            &particles_buffer_a,
+            &counts_buffer_a,
+        );
 
         {
-            let mut staging_buffer = buffer_manager.create_buffer(
-                &device_context,
-                "Staging",
-                buffer_size,
+            let (particles, counts) = populate_cells();
+
+            let mut particle_staging = buffer_manager.create_buffer(
+                device_context,
+                "Particle staging",
+                particle_buffer_size,
+                gpu_allocator::MemoryLocation::CpuToGpu,
+                vk::BufferUsageFlags::TRANSFER_SRC,
+            );
+            let mut counts_staging = buffer_manager.create_buffer(
+                device_context,
+                "Counts staging",
+                counts_buffer_size,
                 gpu_allocator::MemoryLocation::CpuToGpu,
                 vk::BufferUsageFlags::TRANSFER_SRC,
             );
 
-            let particles = populate_particles();
-            let particle_bytes: &[u8] = bytemuck::cast_slice(&particles);
+            particle_staging.write_from_slice(bytemuck::cast_slice(&particles));
+            counts_staging.write_from_slice(bytemuck::cast_slice(&counts));
 
-            staging_buffer.write_from_slice(particle_bytes);
+            Self::upload_staging_buffer(
+                device_context,
+                &particle_staging,
+                &counts_staging,
+                &particles_buffer_a,
+                &counts_buffer_a,
+                particle_buffer_size,
+                counts_buffer_size,
+            );
 
-            Self::upload_staging_buffer(device_context, &staging_buffer, &buffer_a, buffer_size);
-
-            buffer_manager.destroy_buffer(device_context, staging_buffer);
+            buffer_manager.destroy_buffer(device_context, particle_staging);
+            buffer_manager.destroy_buffer(device_context, counts_staging);
         }
 
         Storage {
             descriptor_pool,
-
-            buffer_a,
-            buffer_b,
+            arrival_counts_buffer,
+            particles_buffer_a,
+            counts_buffer_a,
+            particles_buffer_b,
+            counts_buffer_b,
             descriptor_set_layout,
             forwards_set,
             backwards_set,
@@ -158,31 +274,39 @@ impl Storage {
 
     fn upload_staging_buffer(
         device_context: &DeviceContext,
-        staging_buffer: &Buffer,
-        buffer_a: &Buffer,
-        size: u64,
+        particles_staging_buffer: &Buffer,
+        counts_staging_buffer: &Buffer,
+        particles_buffer_a: &Buffer,
+        counts_buffer_a: &Buffer,
+        particles_buffer_size: u64,
+        counts_buffer_size: u64,
     ) {
-        let command_pool =
-            device_context.create_command_pool(vk::CommandPoolCreateFlags::TRANSIENT);
-
-        let command_buffer = device_context.allocate_command_buffers(command_pool, 1)[0];
-
-        let info = vk::CommandBufferBeginInfo::default()
-            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-
         unsafe {
+            let command_pool =
+                device_context.create_command_pool(vk::CommandPoolCreateFlags::TRANSIENT);
+
+            let command_buffer = device_context.allocate_command_buffers(command_pool, 1)[0];
+
             device_context
                 .logical_device
-                .begin_command_buffer(command_buffer, &info)
+                .begin_command_buffer(
+                    command_buffer,
+                    &vk::CommandBufferBeginInfo::default()
+                        .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+                )
                 .unwrap();
-
-            let regions = [vk::BufferCopy::default().size(size)];
 
             device_context.logical_device.cmd_copy_buffer(
                 command_buffer,
-                staging_buffer.handle,
-                buffer_a.handle,
-                &regions,
+                particles_staging_buffer.handle,
+                particles_buffer_a.handle,
+                &[vk::BufferCopy::default().size(particles_buffer_size)],
+            );
+            device_context.logical_device.cmd_copy_buffer(
+                command_buffer,
+                counts_staging_buffer.handle,
+                counts_buffer_a.handle,
+                &[vk::BufferCopy::default().size(counts_buffer_size)],
             );
 
             device_context
@@ -190,12 +314,13 @@ impl Storage {
                 .end_command_buffer(command_buffer)
                 .unwrap();
 
-            let command_buffers = [command_buffer];
-            let submit = vk::SubmitInfo::default().command_buffers(&command_buffers);
-
             device_context
                 .logical_device
-                .queue_submit(device_context.queue, &[submit], vk::Fence::null())
+                .queue_submit(
+                    device_context.queue,
+                    &[vk::SubmitInfo::default().command_buffers(&[command_buffer])],
+                    vk::Fence::null(),
+                )
                 .unwrap();
 
             device_context
@@ -217,8 +342,11 @@ impl Storage {
     }
 
     pub fn destroy(self, device_context: &DeviceContext, buffer_manager: &mut BufferManager) {
-        buffer_manager.destroy_buffer(device_context, self.buffer_a);
-        buffer_manager.destroy_buffer(device_context, self.buffer_b);
+        buffer_manager.destroy_buffer(device_context, self.particles_buffer_a);
+        buffer_manager.destroy_buffer(device_context, self.counts_buffer_a);
+        buffer_manager.destroy_buffer(device_context, self.particles_buffer_b);
+        buffer_manager.destroy_buffer(device_context, self.counts_buffer_b);
+        buffer_manager.destroy_buffer(device_context, self.arrival_counts_buffer);
 
         unsafe {
             device_context
