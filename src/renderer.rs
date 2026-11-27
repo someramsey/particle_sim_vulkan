@@ -32,6 +32,7 @@ pub struct Renderer {
     swapchain: SwapchainContext,
     pipeline: vk::Pipeline,
     pipeline_layout: vk::PipelineLayout,
+    frame_slot_carousel: FrameSlotCarousel,
 }
 
 impl Renderer {
@@ -53,6 +54,8 @@ impl Renderer {
             window_height,
         );
 
+        let frame_slot_carousel = FrameSlotCarousel::create(&device_context);
+
         let (pipeline, pipeline_layout) =
             Self::create_pipeline(device_context, swapchain.format, particle_storage);
 
@@ -62,6 +65,7 @@ impl Renderer {
             swapchain,
             pipeline,
             pipeline_layout,
+            frame_slot_carousel,
         }
     }
 
@@ -181,13 +185,8 @@ impl Renderer {
         unsafe { device.cmd_pipeline_barrier2(command_buffer, &dependency) };
     }
 
-    pub fn step(
-        &mut self,
-        device_context: &DeviceContext,
-        frame_slot_carousel: &mut FrameSlotCarousel,
-        particle_set: vk::DescriptorSet,
-    ) {
-        let current_frame_slot = frame_slot_carousel.get_next_slot();
+    pub fn step(&mut self, device_context: &DeviceContext, particle_set: vk::DescriptorSet) {
+        let current_frame_slot = self.frame_slot_carousel.get_next_slot();
 
         unsafe {
             device_context
@@ -329,20 +328,13 @@ impl Renderer {
         let command_buffers = [current_frame_slot.command_buffer];
         let signal_semaphores = [swapchain_image_slot.render_finished_semaphore];
 
-        let submit = vk::SubmitInfo::default()
-            .wait_semaphores(&wait_semaphores)
-            .wait_dst_stage_mask(&wait_stages)
-            .command_buffers(&command_buffers)
-            .signal_semaphores(&signal_semaphores);
-
-        let swapchains = [self.swapchain.swapchain];
-        let image_indices = [swapchain_image_slot.image_index];
-        let present_info = vk::PresentInfoKHR::default()
-            .wait_semaphores(&signal_semaphores)
-            .swapchains(&swapchains)
-            .image_indices(&image_indices);
-
         unsafe {
+            let submit = vk::SubmitInfo::default()
+                .wait_semaphores(&wait_semaphores)
+                .wait_dst_stage_mask(&wait_stages)
+                .command_buffers(&command_buffers)
+                .signal_semaphores(&signal_semaphores);
+
             device_context
                 .logical_device
                 .queue_submit(
@@ -351,6 +343,15 @@ impl Renderer {
                     current_frame_slot.in_flight_fence,
                 )
                 .unwrap();
+
+            let swapchains = [self.swapchain.swapchain];
+            let image_indices = [swapchain_image_slot.image_index];
+
+            let present_info = vk::PresentInfoKHR::default()
+                .wait_semaphores(&signal_semaphores)
+                .swapchains(&swapchains)
+                .image_indices(&image_indices);
+
             self.swapchain
                 .loader
                 .queue_present(device_context.queue, &present_info)
@@ -360,6 +361,7 @@ impl Renderer {
 
     pub fn destroy(&self, device: &ash::Device) {
         self.swapchain.destroy(device);
+        self.frame_slot_carousel.destroy(device);
         unsafe { self.surface_loader.destroy_surface(self.surface, None) };
 
         unsafe {
