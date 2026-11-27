@@ -46,11 +46,15 @@ VSOut vertexMain(uint vertexId: SV_VertexID, uint instanceId: SV_InstanceID)
 
     Particle particle = inputParticles[instanceId];
 
-    float2 worldPosition = (particle.position + corners[vertexId]) * params.particleRadius;
+    float2 worldPosition = particle.position;
     float2 viewPosition = (worldPosition - params.cameraPosition) * params.cameraZoom;
-    float2 screenPosition = viewPosition / params.worldSize / float2(params.aspectRatio, 1);
+    float2 screenPosition = viewPosition / float2(params.aspectRatio, 1);
 
-    output.pos = float4(screenPosition, 0.0, 1.0);
+    float2 worldOffset = corners[vertexId] * params.particleRadius;
+    float2 viewOffset = worldOffset * params.cameraZoom;
+    float2 screenOffset = viewOffset / float2(params.aspectRatio, 1);
+
+    output.pos = float4(screenPosition + screenOffset, 0.0, 1.0);
     return output;
 }
 
