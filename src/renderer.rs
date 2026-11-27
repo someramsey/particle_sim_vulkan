@@ -1,4 +1,5 @@
 use ash::{khr, vk};
+use glam::Vec2;
 
 use crate::{
     device_context::DeviceContext,
@@ -20,10 +21,12 @@ pub const COLOR_RANGE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct GraphicsPushConstants {
-    aspect: f32,
+    aspect_ratio: f32,
     world_size: f32,
-    particle_radius: f32,
     cell_capacity: u32,
+    particle_radius: f32,
+    camera_position: Vec2,
+    camera_zoom: f32,
 }
 
 pub struct Renderer {
@@ -33,6 +36,8 @@ pub struct Renderer {
     pipeline: vk::Pipeline,
     pipeline_layout: vk::PipelineLayout,
     frame_slot_carousel: FrameSlotCarousel,
+    pub camera_position: Vec2,
+    pub camera_zoom: f32,
 }
 
 impl Renderer {
@@ -66,6 +71,8 @@ impl Renderer {
             pipeline,
             pipeline_layout,
             frame_slot_carousel,
+            camera_position: Vec2::default(),
+            camera_zoom: 1.0,
         }
     }
 
@@ -260,10 +267,12 @@ impl Renderer {
             .max_depth(1.0)];
 
         let push_constants = GraphicsPushConstants {
-            aspect: self.swapchain.extent.width as f32 / self.swapchain.extent.height as f32,
             cell_capacity: CELL_CAPACITY,
             particle_radius: 1.0,
             world_size: GRID_LENGTH as f32 * CELL_SIZE,
+            camera_position: self.camera_position,
+            camera_zoom: self.camera_zoom,
+            aspect_ratio: self.swapchain.aspect_ratio(),
         };
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
 
@@ -357,6 +366,13 @@ impl Renderer {
                 .queue_present(device_context.queue, &present_info)
                 .unwrap();
         }
+    }
+
+    pub fn screen_to_world(&self, screen_position: Vec2) -> Vec2 {
+        let window_size = self.swapchain.extent_as_vec2();
+        let middle = window_size * 0.5;
+
+        (screen_position - middle) / self.camera_zoom + self.camera_position
     }
 
     pub fn destroy(&self, device: &ash::Device) {

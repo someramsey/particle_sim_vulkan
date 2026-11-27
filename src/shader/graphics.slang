@@ -2,10 +2,12 @@ import common;
 
 struct PushConstants
 {
-    float aspect;
+    float aspectRatio;
     float worldSize;
-    float particleRadius;
     uint cellCapacity;
+    float particleRadius;
+    float2 cameraPosition;
+    float cameraZoom;
 };
 
 [[vk::push_constant]]
@@ -39,17 +41,16 @@ VSOut vertexMain(uint vertexId: SV_VertexID, uint instanceId: SV_InstanceID)
 
     if (slotInCell >= min(inputCounts[cellIndex], params.cellCapacity))
     {
-        output.pos = float4(2.0, 2.0, 2.0, 1.0);
         return output;
     }
 
     Particle particle = inputParticles[instanceId];
 
-    float2 center = particle.position / params.worldSize * 2.0 - 1.0;
-    float radiusNdc = params.particleRadius / params.worldSize * 2.0;
-    float2 offset = float2(output.local.x / params.aspect, output.local.y) * radiusNdc;
+    float2 worldPosition = (particle.position + corners[vertexId]) * params.particleRadius;
+    float2 viewPosition = (worldPosition - params.cameraPosition) * params.cameraZoom;
+    float2 screenPosition = viewPosition / params.worldSize / float2(params.aspectRatio, 1);
 
-    output.pos = float4(center + offset, 0.0, 1.0);
+    output.pos = float4(screenPosition, 0.0, 1.0);
     return output;
 }
 

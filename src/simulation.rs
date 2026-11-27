@@ -8,7 +8,7 @@ use crate::{
 };
 
 pub struct Simulation {
-    renderer: Renderer,
+    pub renderer: Renderer,
     compute_worker: ComputeWorker,
     storage: Storage,
     buffer_manager: BufferManager,
