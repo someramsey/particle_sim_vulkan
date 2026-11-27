@@ -1,10 +1,9 @@
 use ash::{khr, vk};
 
 use crate::{
-    compute_worker::PARTICLE_COUNT,
     device_context::DeviceContext,
     frame_slot_carousel::FrameSlotCarousel,
-    storage::Storage,
+    storage::{CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, Storage, TOTAL_CAPACITY},
     swapchain_context::SwapchainContext,
 };
 
@@ -22,6 +21,9 @@ pub const COLOR_RANGE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct GraphicsPushConstants {
     aspect: f32,
+    world_size: f32,
+    particle_radius: f32,
+    cell_capacity: u32,
 }
 
 pub struct Renderer {
@@ -260,6 +262,9 @@ impl Renderer {
 
         let push_constants = GraphicsPushConstants {
             aspect: self.swapchain.extent.width as f32 / self.swapchain.extent.height as f32,
+            cell_capacity: CELL_CAPACITY,
+            particle_radius: 1.0,
+            world_size: GRID_LENGTH as f32 * CELL_SIZE,
         };
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
 
@@ -290,7 +295,7 @@ impl Renderer {
                 0,
                 push_constants_bytes,
             );
-            device.cmd_draw(current_frame_slot.command_buffer, 4, PARTICLE_COUNT, 0, 0);
+            device.cmd_draw(current_frame_slot.command_buffer, 4, TOTAL_CAPACITY, 0, 0);
             device.cmd_end_rendering(current_frame_slot.command_buffer);
         }
 
