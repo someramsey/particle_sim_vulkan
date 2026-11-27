@@ -4,13 +4,10 @@ use ash::{khr, vk};
 use glam::Vec2;
 
 use crate::{
-    device_context::DeviceContext,
-    frame_slot_carousel::FrameSlotCarousel,
-    storage::{
+    debug_renderer, device_context::DeviceContext, frame_slot_carousel::FrameSlotCarousel, storage::{
         CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, PARTICLE_VISUAL_SIZE, Storage, TOTAL_CAPACITY,
         WORLD_SIZE,
-    },
-    swapchain_context::SwapchainContext,
+    }, swapchain_context::SwapchainContext,
 };
 
 pub const CLEAR_COLOR: [f32; 4] = [0.1, 0.1, 0.1, 1.0];
@@ -34,13 +31,6 @@ struct GraphicsPushConstants {
     camera_zoom: f32,
 }
 
-#[repr(C)]
-#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-struct DebugRendererPushConstants {
-    color: [f32; 4],
-    points: [Vec2; 4],
-}
-
 pub struct Renderer {
     surface_loader: khr::surface::Instance,
     surface: vk::SurfaceKHR,
@@ -48,8 +38,6 @@ pub struct Renderer {
     pipeline: vk::Pipeline,
     pipeline_layout: vk::PipelineLayout,
     frame_slot_carousel: FrameSlotCarousel,
-    debug_pipeline: vk::Pipeline,
-    debug_pipeline_layout: vk::PipelineLayout,
     pub camera_position: Vec2,
     pub camera_zoom: f32,
 }
@@ -78,9 +66,6 @@ impl Renderer {
         let (pipeline, pipeline_layout) =
             Self::create_pipeline(device_context, swapchain.format, particle_storage);
 
-        let (debug_pipeline, debug_pipeline_layout) =
-            Self::create_debug_pipeline(device_context, swapchain.format, &swapchain);
-
         Renderer {
             surface_loader,
             surface,
@@ -88,104 +73,9 @@ impl Renderer {
             pipeline,
             pipeline_layout,
             frame_slot_carousel,
-            debug_pipeline,
-            debug_pipeline_layout,
             camera_position: Vec2::default(),
             camera_zoom: 0.01,
         }
-    }
-
-    fn create_debug_pipeline(
-        device_context: &DeviceContext,
-        color_format: vk::Format,
-        swapchain_context: &SwapchainContext,
-    ) -> (vk::Pipeline, vk::PipelineLayout) {
-        let push_ranges = [vk::PushConstantRange::default()
-            .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)
-            .offset(0)
-            .size(size_of::<DebugRendererPushConstants>() as u32)];
-
-        let layout = unsafe {
-            device_context
-                .logical_device
-                .create_pipeline_layout(
-                    &vk::PipelineLayoutCreateInfo::default().push_constant_ranges(&push_ranges),
-                    None,
-                )
-                .unwrap()
-        };
-
-        let vert_module =
-            device_context.compile_shader_module(include_bytes!("../built_shaders/debug_vert.spv"));
-        let frag_module =
-            device_context.compile_shader_module(include_bytes!("../built_shaders/debug_frag.spv"));
-
-        let stages = [
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::VERTEX)
-                .module(vert_module)
-                .name(c"main"),
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::FRAGMENT)
-                .module(frag_module)
-                .name(c"main"),
-        ];
-
-        let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
-        let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-            .topology(vk::PrimitiveTopology::TRIANGLE_STRIP);
-
-        let viewports = [vk::Viewport::default()
-            .width(swapchain_context.extent.width as f32)
-            .height(swapchain_context.extent.height as f32)
-            .max_depth(1.0)];
-        let scissors = [vk::Rect2D::default().extent(swapchain_context.extent)];
-
-        let viewport = vk::PipelineViewportStateCreateInfo::default()
-            .viewport_count(1)
-            .scissor_count(1);
-        let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-        let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
-
-        let rasterization = vk::PipelineRasterizationStateCreateInfo::default()
-            .polygon_mode(vk::PolygonMode::FILL)
-            .cull_mode(vk::CullModeFlags::NONE)
-            .front_face(vk::FrontFace::CLOCKWISE)
-            .line_width(1.0);
-
-        let multisample = vk::PipelineMultisampleStateCreateInfo::default()
-            .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-
-        let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
-            .blend_enable(false)
-            .color_write_mask(vk::ColorComponentFlags::RGBA)];
-        let color_blend =
-            vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
-
-        let color_formats = [color_format];
-        let mut rendering_info =
-            vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&color_formats);
-
-        let info = vk::GraphicsPipelineCreateInfo::default()
-            .layout(layout)
-            .stages(&stages)
-            .vertex_input_state(&vertex_input)
-            .input_assembly_state(&input_assembly)
-            .viewport_state(&viewport)
-            .rasterization_state(&rasterization)
-            .multisample_state(&multisample)
-            .color_blend_state(&color_blend)
-            .dynamic_state(&dynamic)
-            .push_next(&mut rendering_info);
-
-        let pipeline = unsafe {
-            device_context
-                .logical_device
-                .create_graphics_pipelines(vk::PipelineCache::null(), &[info], None)
-                .unwrap()[0]
-        };
-
-        (pipeline, layout)
     }
 
     fn create_pipeline(
@@ -304,69 +194,6 @@ impl Renderer {
         unsafe { device.cmd_pipeline_barrier2(command_buffer, &dependency) };
     }
 
-    fn debug(
-        device: &ash::Device,
-        command_buffer: vk::CommandBuffer,
-        debug_pipeline: vk::Pipeline,
-        debug_pipeline_layout: vk::PipelineLayout,
-        image_view: vk::ImageView,
-        viewports: &[vk::Viewport],
-        render_area: vk::Rect2D,
-        camera_position: Vec2,
-        camera_zoom: f32,
-        aspect_ratio: f32,
-    ) {
-        let color_attachments = [vk::RenderingAttachmentInfo::default()
-            .image_view(image_view)
-            .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-            .load_op(vk::AttachmentLoadOp::LOAD)
-            .store_op(vk::AttachmentStoreOp::STORE)];
-
-        let rendering_info = vk::RenderingInfo::default()
-            .render_area(render_area)
-            .layer_count(1)
-            .color_attachments(&color_attachments);
-
-        let cell_min = Vec2::ZERO;
-        let cell_max = Vec2::splat(CELL_SIZE);
-
-        let world_to_ndc = |world: Vec2| -> Vec2 {
-            let d = (world - camera_position) * camera_zoom;
-            Vec2::new(d.x / aspect_ratio, d.y)
-        };
-
-        let debug_push_constants = DebugRendererPushConstants {
-            color: [1.0, 0.0, 0.0, 1.0],
-            points: [
-                world_to_ndc(Vec2::new(cell_min.x, cell_min.y)),
-                world_to_ndc(Vec2::new(cell_max.x, cell_min.y)),
-                world_to_ndc(Vec2::new(cell_min.x, cell_max.y)),
-                world_to_ndc(Vec2::new(cell_max.x, cell_max.y)),
-            ],
-        };
-        let debug_push_constant_bytes = bytemuck::bytes_of(&debug_push_constants);
-
-        unsafe {
-            device.cmd_bind_pipeline(
-                command_buffer,
-                vk::PipelineBindPoint::GRAPHICS,
-                debug_pipeline,
-            );
-            device.cmd_set_viewport(command_buffer, 0, viewports);
-            device.cmd_set_scissor(command_buffer, 0, &[render_area]);
-            device.cmd_push_constants(
-                command_buffer,
-                debug_pipeline_layout,
-                vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                0,
-                debug_push_constant_bytes,
-            );
-            device.cmd_begin_rendering(command_buffer, &rendering_info);
-            device.cmd_draw(command_buffer, 4, 1, 0, 0);
-            device.cmd_end_rendering(command_buffer);
-        }
-    }
-
     pub fn step(&mut self, device_context: &DeviceContext, particle_set: vk::DescriptorSet) {
         let current_frame_slot = self.frame_slot_carousel.get_next_slot();
 
@@ -480,18 +307,19 @@ impl Renderer {
             device.cmd_draw(current_frame_slot.command_buffer, 4, TOTAL_CAPACITY, 0, 0);
             device.cmd_end_rendering(current_frame_slot.command_buffer);
 
-            Self::debug(
-                device,
-                current_frame_slot.command_buffer,
-                self.debug_pipeline,
-                self.debug_pipeline_layout,
-                swapchain_image_slot.image_view,
-                &viewports,
-                render_area,
-                self.camera_position,
-                self.camera_zoom,
-                self.swapchain.aspect_ratio(),
-            );
+            // debug_renderer::draw(
+            //     device_context,
+            //     current_frame_slot.command_buffer,
+            //     swapchain_image_slot.image_view,
+            //     self.swapchain.format,
+            //     &viewports,
+            //     render_area,
+            //     self.camera_position,
+            //     self.camera_zoom,
+            //     self.swapchain.aspect_ratio(),
+            //     Vec2::ZERO,
+            //     Vec2::splat(CELL_SIZE),
+            // );
         }
 
         Self::image_barrier(

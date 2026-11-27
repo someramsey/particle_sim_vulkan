@@ -25,7 +25,8 @@ mod frame_slot_carousel;
 mod renderer;
 mod simulation;
 mod storage;
-mod swapchain_context;
+mod swapchain_context; 
+mod debug_renderer;
 
 struct State {
     simulation: Simulation,
