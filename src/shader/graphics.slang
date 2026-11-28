@@ -26,7 +26,7 @@ struct VSOut
 };
 
 [shader("vertex")]
-VSOut vertexMain(uint vertexId: SV_VertexID, uint instanceId: SV_InstanceID)
+VSOut vertexMain(uint vertexId: SV_VulkanVertexID, uint instanceId: SV_VulkanInstanceID)
 {
     static const float2 corners[4] = { float2(-1, -1), float2(1, -1),
                                        float2(-1, 1), float2(1, 1) };

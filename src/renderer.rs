@@ -4,10 +4,14 @@ use ash::{khr, vk};
 use glam::Vec2;
 
 use crate::{
-    debug_renderer, device_context::DeviceContext, frame_slot_carousel::FrameSlotCarousel, storage::{
+    debug_renderer,
+    device_context::DeviceContext,
+    frame_slot_carousel::FrameSlotCarousel,
+    storage::{
         CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, PARTICLE_VISUAL_SIZE, Storage, TOTAL_CAPACITY,
         WORLD_SIZE,
-    }, swapchain_context::SwapchainContext,
+    },
+    swapchain_context::SwapchainContext,
 };
 
 pub const CLEAR_COLOR: [f32; 4] = [0.1, 0.1, 0.1, 1.0];

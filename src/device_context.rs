@@ -1,73 +1,173 @@
-use ash::{khr, vk};
+use ash::{
+    khr,
+    vk::{self, QueueFamilyProperties},
+};
 use std::io::Cursor;
+
+#[derive(Clone, Copy)]
+pub struct TimestampSupport {
+    pub valid_bits: u32,
+    pub period_ns: f32,
+    pub mask: u64,
+}
+
+struct PhysicalDeviceCandidate {
+    physical_device: vk::PhysicalDevice,
+    properties: vk::PhysicalDeviceProperties,
+    memory_properties: vk::PhysicalDeviceMemoryProperties,
+    queue_family_index: u32,
+    timestamp_support: Option<TimestampSupport>,
+}
+
+impl PhysicalDeviceCandidate {
+    pub fn query(
+        instance: &ash::Instance,
+        surface_loader: &khr::surface::Instance,
+        surface: vk::SurfaceKHR,
+        physical_device: vk::PhysicalDevice,
+    ) -> Option<Self> {
+        if !(Self::device_supports_api_version(instance, physical_device)
+            && Self::device_has_swapchain(instance, physical_device)
+            && Self::device_supports_features(instance, physical_device))
+        {
+            return None;
+        }
+
+        let usable_families: Vec<(usize, QueueFamilyProperties)> =
+            unsafe { instance.get_physical_device_queue_family_properties(physical_device) }
+                .into_iter()
+                .enumerate()
+                .filter(|(index, family)| {
+                    let capable = family
+                        .queue_flags
+                        .contains(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE);
+
+                    let supports_surface = Self::queue_family_supports_surface(
+                        *index as u32,
+                        surface_loader,
+                        surface,
+                        physical_device,
+                    );
+
+                    return capable && supports_surface;
+                })
+                .collect();
+
+        //prefer a family that supports timestamps
+        let &(queue_family_index, family) = usable_families
+            .iter()
+            .find(|(_, family)| family.timestamp_valid_bits > 0)
+            .or(usable_families.first())?;
+
+        let properties = unsafe { instance.get_physical_device_properties(physical_device) };
+        let memory_properties =
+            unsafe { instance.get_physical_device_memory_properties(physical_device) };
+
+        let timestamp_support = (family.timestamp_valid_bits > 0).then(|| TimestampSupport {
+            valid_bits: family.timestamp_valid_bits,
+            period_ns: properties.limits.timestamp_period,
+            mask: match family.timestamp_valid_bits {
+                64.. => u64::MAX,
+                bits => (1u64 << bits) - 1,
+            },
+        });
+
+        Some(PhysicalDeviceCandidate {
+            physical_device,
+            properties,
+            memory_properties,
+            queue_family_index: queue_family_index as u32,
+            timestamp_support,
+        })
+    }
+
+    pub fn device_type_rank(&self) -> u32 {
+        match self.properties.device_type {
+            vk::PhysicalDeviceType::DISCRETE_GPU => 3,
+            vk::PhysicalDeviceType::INTEGRATED_GPU => 2,
+            vk::PhysicalDeviceType::VIRTUAL_GPU => 1,
+            _ => 0,
+        }
+    }
+
+    pub fn largest_device_local_heap(&self) -> u64 {
+        let memory = &self.memory_properties;
+        memory.memory_heaps[..memory.memory_heap_count as usize]
+            .iter()
+            .filter(|heap| heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
+            .map(|heap| heap.size)
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn device_supports_api_version(instance: &ash::Instance, device: vk::PhysicalDevice) -> bool {
+        let properties = unsafe { instance.get_physical_device_properties(device) };
+
+        return properties.api_version >= vk::API_VERSION_1_3;
+    }
+
+    fn device_has_swapchain(instance: &ash::Instance, device: vk::PhysicalDevice) -> bool {
+        let extension_properties =
+            unsafe { instance.enumerate_device_extension_properties(device) }
+                .expect("failed to enumerate device extensions");
+
+        return extension_properties
+            .iter()
+            .filter_map(|properties| properties.extension_name_as_c_str().ok())
+            .any(|name| name == khr::swapchain::NAME);
+    }
+
+    fn device_supports_features(instance: &ash::Instance, device: vk::PhysicalDevice) -> bool {
+        let mut features = vk::PhysicalDeviceVulkan13Features::default();
+        let mut query = vk::PhysicalDeviceFeatures2::default().push_next(&mut features);
+
+        unsafe { instance.get_physical_device_features2(device, &mut query) };
+
+        return features.synchronization2 == vk::TRUE && features.dynamic_rendering == vk::TRUE;
+    }
+
+    fn queue_family_supports_surface(
+        family_index: u32,
+        surface_loader: &khr::surface::Instance,
+        surface: vk::SurfaceKHR,
+        device: vk::PhysicalDevice,
+    ) -> bool {
+        unsafe { surface_loader.get_physical_device_surface_support(device, family_index, surface) }
+            .expect("failed to get device surface support")
+    }
+}
 
 pub struct DeviceContext {
     pub physical_device: vk::PhysicalDevice,
     pub logical_device: ash::Device,
     pub queue_family_index: u32,
+    pub timestamp_support: Option<TimestampSupport>,
     pub queue: vk::Queue,
 }
 
 impl DeviceContext {
-    unsafe fn find_queue_family(
-        instance: &ash::Instance,
-        surface_loader: &khr::surface::Instance,
-        surface: vk::SurfaceKHR,
-        physical_device: vk::PhysicalDevice,
-    ) -> Option<u32> {
-        unsafe {
-            let families = instance.get_physical_device_queue_family_properties(physical_device);
-
-            for (i, family) in families.iter().enumerate() {
-                let has_graphics = family.queue_flags.contains(vk::QueueFlags::GRAPHICS);
-                let supports_surface = surface_loader
-                    .get_physical_device_surface_support(physical_device, i as u32, surface)
-                    .unwrap();
-
-                if has_graphics && supports_surface {
-                    return Some(i as u32);
-                }
-            }
-
-            None
-        }
-    }
-
-    unsafe fn create_logical_device(
+    fn create_logical_device(
         instance: &ash::Instance,
         queue_family_index: u32,
-        queue_priorities: &[f32],
         physical_device: vk::PhysicalDevice,
     ) -> ash::Device {
+        let device_extension_names = [khr::swapchain::NAME.as_ptr()];
+
+        //keep the same as the filter for device candidates
+        let mut features = vk::PhysicalDeviceVulkan13Features::default()
+            .synchronization2(true)
+            .dynamic_rendering(true);
+
+        let queue_infos = [vk::DeviceQueueCreateInfo::default()
+            .queue_family_index(queue_family_index)
+            .queue_priorities(&[1.0])];
+
+        let device_create_info = vk::DeviceCreateInfo::default()
+            .enabled_extension_names(&device_extension_names)
+            .queue_create_infos(&queue_infos)
+            .push_next(&mut features);
+
         unsafe {
-            let device_extension_names = [khr::swapchain::NAME.as_ptr()];
-
-            let mut features11 =
-                vk::PhysicalDeviceVulkan11Features::default().shader_draw_parameters(true);
-
-            let mut features12 = vk::PhysicalDeviceVulkan12Features::default()
-                .descriptor_indexing(true)
-                .shader_sampled_image_array_non_uniform_indexing(true)
-                .descriptor_binding_variable_descriptor_count(true)
-                .timeline_semaphore(true)
-                .runtime_descriptor_array(true);
-
-            let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
-                .synchronization2(true)
-                .dynamic_rendering(true)
-                .shader_demote_to_helper_invocation(true);
-
-            let queue_infos = [vk::DeviceQueueCreateInfo::default()
-                .queue_family_index(queue_family_index)
-                .queue_priorities(queue_priorities)];
-
-            let device_create_info = vk::DeviceCreateInfo::default()
-                .enabled_extension_names(&device_extension_names)
-                .queue_create_infos(&queue_infos)
-                .push_next(&mut features11)
-                .push_next(&mut features12)
-                .push_next(&mut features13);
-
             instance
                 .create_device(physical_device, &device_create_info, None)
                 .unwrap()
@@ -79,30 +179,43 @@ impl DeviceContext {
         surface_loader: &khr::surface::Instance,
         surface: vk::SurfaceKHR,
     ) -> Self {
-        unsafe {
-            let physical_device = instance
-                .enumerate_physical_devices()
-                .expect("Failed to enumerate physical devices")[0];
+        let candidates: Vec<PhysicalDeviceCandidate> =
+            unsafe { instance.enumerate_physical_devices() }
+                .expect("failed to enumerate physical devices")
+                .into_iter()
+                .filter_map(|device| {
+                    PhysicalDeviceCandidate::query(instance, surface_loader, surface, device)
+                })
+                .collect();
 
-            let queue_family_index =
-                Self::find_queue_family(instance, surface_loader, surface, physical_device)
-                    .expect("No queue family supports graphics and presentation");
+        let best_candidate = candidates
+            .into_iter()
+            .max_by_key(|candidate| {
+                (
+                    candidate.device_type_rank(),
+                    candidate.largest_device_local_heap(),
+                )
+            })
+            .expect("No suitable GPU found");
 
-            let logical_device = Self::create_logical_device(
-                instance,
-                queue_family_index,
-                &[1.0f32],
-                physical_device,
-            );
+        let PhysicalDeviceCandidate {
+            physical_device,
+            queue_family_index,
+            timestamp_support,
+            ..
+        } = best_candidate;
 
-            let queue = logical_device.get_device_queue(queue_family_index, 0);
+        let logical_device =
+            Self::create_logical_device(instance, queue_family_index, physical_device);
 
-            DeviceContext {
-                physical_device,
-                logical_device,
-                queue_family_index,
-                queue,
-            }
+        let queue = unsafe { logical_device.get_device_queue(queue_family_index, 0) };
+
+        DeviceContext {
+            physical_device,
+            logical_device,
+            queue_family_index,
+            timestamp_support,
+            queue,
         }
     }
 
