@@ -27,6 +27,7 @@ mod simulation;
 mod storage;
 mod swapchain_context; 
 mod debug_renderer;
+mod timer_manager;
 
 struct State {
     simulation: Simulation,
