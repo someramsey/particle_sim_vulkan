@@ -26,7 +26,6 @@ RWStructuredBuffer<uint> arrivalCounts;
 static const float REPULSION = 400.0;
 static const float DAMPING = 0.995;
 static const float MAX_STEP_FRACTION = 150;
-static const float WALL_MARGIN = 0.001;
 
 uint populationOf(uint cellIndex)
 {
@@ -57,47 +56,60 @@ void main(uint3 dispatchThreadId: SV_DispatchThreadID)
     int gridLength = int(params.gridLength);
     int2 ownCell = int2(ownCellIndex % params.gridLength, ownCellIndex / params.gridLength);
     float worldSize = float(gridLength) * params.cellSize;
+    float invRadius = 1.0 / params.interactionRadius;
+    float radiusSq = params.interactionRadius * params.interactionRadius;
 
-    float2 totalForce = float2(100.0, 0.0);
+    float2 totalForce = float2(0.0, 0.0);
 
-    for (int cellOffsetY = -1; cellOffsetY <= 1; cellOffsetY++)
+    [unroll]
+    for (int dy = -1; dy <= 1; dy++)
     {
-        for (int cellOffsetX = -1; cellOffsetX <= 1; cellOffsetX++)
+        [unroll]
+        for (int dx = -1; dx <= 1; dx++)
         {
-            int2 unwrappedNeighbourCell = ownCell + int2(cellOffsetX, cellOffsetY);
+            int2 neighbourCell = ownCell + int2(dx, dy);
+            float2 seamShift = float2(0.0, 0.0);
 
-            int2 wrapCount = int2(0, 0);
-            if (unwrappedNeighbourCell.x < 0)
-                wrapCount.x = -1;
-            if (unwrappedNeighbourCell.x >= gridLength)
-                wrapCount.x = 1;
-            if (unwrappedNeighbourCell.y < 0)
-                wrapCount.y = -1;
-            if (unwrappedNeighbourCell.y >= gridLength)
-                wrapCount.y = 1;
-
-            int2 neighbourCell = unwrappedNeighbourCell - wrapCount * gridLength;
-            float2 seamShift = float2(wrapCount) * worldSize;
+            if (neighbourCell.x < 0)
+            {
+                neighbourCell.x += gridLength;
+                seamShift.x = -worldSize;
+            }
+            else if (neighbourCell.x >= gridLength)
+            {
+                neighbourCell.x -= gridLength;
+                seamShift.x = worldSize;
+            }
+            if (neighbourCell.y < 0)
+            {
+                neighbourCell.y += gridLength;
+                seamShift.y = -worldSize;
+            }
+            else if (neighbourCell.y >= gridLength)
+            {
+                neighbourCell.y -= gridLength;
+                seamShift.y = worldSize;
+            }
 
             uint neighbourCellIndex = cellIndexOf(neighbourCell);
             uint neighbourPopulation = populationOf(neighbourCellIndex);
             uint neighbourFirstSlot = neighbourCellIndex * params.cellCapacity;
 
-            for (uint neighbourSlotInCell = 0; neighbourSlotInCell < neighbourPopulation; neighbourSlotInCell++)
+            for (uint s = 0; s < neighbourPopulation; s++)
             {
-                uint otherSlotIndex = neighbourFirstSlot + neighbourSlotInCell;
+                uint otherSlotIndex = neighbourFirstSlot + s;
                 if (otherSlotIndex == slotIndex)
                     continue;
 
                 Particle other = inputParticles[otherSlotIndex];
+                float2 toOther = (other.position + seamShift) - self.position;
+                float distanceSq = dot(toOther, toOther);
 
-                float2 vectorToOther = (other.position + seamShift) - self.position;
-                float distanceToOther = length(vectorToOther);
-
-                if (distanceToOther > 0.0 && distanceToOther < params.interactionRadius)
+                if (distanceSq > 0.0 && distanceSq < radiusSq)
                 {
-                    float repulsionStrength = REPULSION * (1.0 - distanceToOther / params.interactionRadius);
-                    totalForce -= (vectorToOther / distanceToOther) * repulsionStrength;
+                    float distance = sqrt(distanceSq);
+                    float strength = REPULSION * (1.0 - distance * invRadius);
+                    totalForce -= (toOther / distance) * strength;
                 }
             }
         }
@@ -121,7 +133,6 @@ void main(uint3 dispatchThreadId: SV_DispatchThreadID)
         newPosition.x += worldSize;
     if (newPosition.y < 0.0)
         newPosition.y += worldSize;
-
     if (newPosition.x >= worldSize)
         newPosition.x -= worldSize;
     if (newPosition.y >= worldSize)
