@@ -4,12 +4,11 @@ use winit::raw_window_handle;
 
 use crate::{
     buffer_manager::BufferManager, compute_worker::ComputeWorker, device_context::DeviceContext,
-    frame_slot_carousel::FrameSlotCarousel, renderer::Renderer, storage::Storage,
+    renderer::Renderer, storage::Storage,
 };
 
 pub struct Simulation {
-    frame_slot_carousel: FrameSlotCarousel, //todo: move into renderer
-    renderer: Renderer,
+    pub renderer: Renderer,
     compute_worker: ComputeWorker,
     storage: Storage,
     buffer_manager: BufferManager,
@@ -80,7 +79,6 @@ impl Simulation {
                 window_height,
             );
 
-            let frame_slot_carousel = FrameSlotCarousel::create(&device_context);
             let compute_worker = ComputeWorker::create(&device_context, &storage);
 
             Simulation {
@@ -90,7 +88,6 @@ impl Simulation {
                 buffer_manager,
                 storage,
                 renderer,
-                frame_slot_carousel,
                 compute_worker,
             }
         }
@@ -102,7 +99,6 @@ impl Simulation {
 
         self.renderer.step(
             &self.device_context,
-            &mut self.frame_slot_carousel,
             self.storage
                 .descriptor_set_from_direction(self.compute_worker.direction.invert()),
         );
@@ -112,7 +108,7 @@ impl Simulation {
         let device = &self.device_context.logical_device;
         unsafe { device.device_wait_idle().unwrap() };
 
-        self.frame_slot_carousel.destroy(device);
+        
         self.compute_worker.destroy(device);
         self.renderer.destroy(device);
         self.storage

@@ -1,10 +1,13 @@
+use std::println;
+
 use ash::{khr, vk};
+use glam::Vec2;
 
 use crate::{
-    device_context::DeviceContext,
-    frame_slot_carousel::FrameSlotCarousel,
-    storage::{CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, Storage, TOTAL_CAPACITY},
-    swapchain_context::SwapchainContext,
+    debug_renderer, device_context::DeviceContext, frame_slot_carousel::FrameSlotCarousel, storage::{
+        CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, PARTICLE_VISUAL_SIZE, Storage, TOTAL_CAPACITY,
+        WORLD_SIZE,
+    }, swapchain_context::SwapchainContext,
 };
 
 pub const CLEAR_COLOR: [f32; 4] = [0.1, 0.1, 0.1, 1.0];
@@ -20,10 +23,12 @@ pub const COLOR_RANGE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct GraphicsPushConstants {
-    aspect: f32,
+    aspect_ratio: f32,
     world_size: f32,
-    particle_radius: f32,
     cell_capacity: u32,
+    particle_radius: f32,
+    camera_position: Vec2,
+    camera_zoom: f32,
 }
 
 pub struct Renderer {
@@ -32,6 +37,9 @@ pub struct Renderer {
     swapchain: SwapchainContext,
     pipeline: vk::Pipeline,
     pipeline_layout: vk::PipelineLayout,
+    frame_slot_carousel: FrameSlotCarousel,
+    pub camera_position: Vec2,
+    pub camera_zoom: f32,
 }
 
 impl Renderer {
@@ -53,6 +61,8 @@ impl Renderer {
             window_height,
         );
 
+        let frame_slot_carousel = FrameSlotCarousel::create(&device_context);
+
         let (pipeline, pipeline_layout) =
             Self::create_pipeline(device_context, swapchain.format, particle_storage);
 
@@ -62,6 +72,9 @@ impl Renderer {
             swapchain,
             pipeline,
             pipeline_layout,
+            frame_slot_carousel,
+            camera_position: Vec2::default(),
+            camera_zoom: 0.01,
         }
     }
 
@@ -181,13 +194,8 @@ impl Renderer {
         unsafe { device.cmd_pipeline_barrier2(command_buffer, &dependency) };
     }
 
-    pub fn step(
-        &mut self,
-        device_context: &DeviceContext,
-        frame_slot_carousel: &mut FrameSlotCarousel,
-        particle_set: vk::DescriptorSet,
-    ) {
-        let current_frame_slot = frame_slot_carousel.get_next_slot();
+    pub fn step(&mut self, device_context: &DeviceContext, particle_set: vk::DescriptorSet) {
+        let current_frame_slot = self.frame_slot_carousel.get_next_slot();
 
         unsafe {
             device_context
@@ -261,25 +269,25 @@ impl Renderer {
             .max_depth(1.0)];
 
         let push_constants = GraphicsPushConstants {
-            aspect: self.swapchain.extent.width as f32 / self.swapchain.extent.height as f32,
             cell_capacity: CELL_CAPACITY,
-            particle_radius: 1.0,
-            world_size: GRID_LENGTH as f32 * CELL_SIZE,
+            particle_radius: PARTICLE_VISUAL_SIZE,
+            world_size: WORLD_SIZE,
+            camera_position: self.camera_position,
+            camera_zoom: self.camera_zoom,
+            aspect_ratio: self.swapchain.aspect_ratio(),
         };
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
 
         unsafe {
             let device = &device_context.logical_device;
 
-            device.cmd_set_viewport(current_frame_slot.command_buffer, 0, &viewports);
-            device.cmd_set_scissor(current_frame_slot.command_buffer, 0, &[render_area]);
-
-            device.cmd_begin_rendering(current_frame_slot.command_buffer, &rendering_info);
             device.cmd_bind_pipeline(
                 current_frame_slot.command_buffer,
                 vk::PipelineBindPoint::GRAPHICS,
                 self.pipeline,
             );
+            device.cmd_set_viewport(current_frame_slot.command_buffer, 0, &viewports);
+            device.cmd_set_scissor(current_frame_slot.command_buffer, 0, &[render_area]);
             device.cmd_bind_descriptor_sets(
                 current_frame_slot.command_buffer,
                 vk::PipelineBindPoint::GRAPHICS,
@@ -295,8 +303,23 @@ impl Renderer {
                 0,
                 push_constants_bytes,
             );
+            device.cmd_begin_rendering(current_frame_slot.command_buffer, &rendering_info);
             device.cmd_draw(current_frame_slot.command_buffer, 4, TOTAL_CAPACITY, 0, 0);
             device.cmd_end_rendering(current_frame_slot.command_buffer);
+
+            // debug_renderer::draw(
+            //     device_context,
+            //     current_frame_slot.command_buffer,
+            //     swapchain_image_slot.image_view,
+            //     self.swapchain.format,
+            //     &viewports,
+            //     render_area,
+            //     self.camera_position,
+            //     self.camera_zoom,
+            //     self.swapchain.aspect_ratio(),
+            //     Vec2::ZERO,
+            //     Vec2::splat(CELL_SIZE),
+            // );
         }
 
         Self::image_barrier(
@@ -329,20 +352,13 @@ impl Renderer {
         let command_buffers = [current_frame_slot.command_buffer];
         let signal_semaphores = [swapchain_image_slot.render_finished_semaphore];
 
-        let submit = vk::SubmitInfo::default()
-            .wait_semaphores(&wait_semaphores)
-            .wait_dst_stage_mask(&wait_stages)
-            .command_buffers(&command_buffers)
-            .signal_semaphores(&signal_semaphores);
-
-        let swapchains = [self.swapchain.swapchain];
-        let image_indices = [swapchain_image_slot.image_index];
-        let present_info = vk::PresentInfoKHR::default()
-            .wait_semaphores(&signal_semaphores)
-            .swapchains(&swapchains)
-            .image_indices(&image_indices);
-
         unsafe {
+            let submit = vk::SubmitInfo::default()
+                .wait_semaphores(&wait_semaphores)
+                .wait_dst_stage_mask(&wait_stages)
+                .command_buffers(&command_buffers)
+                .signal_semaphores(&signal_semaphores);
+
             device_context
                 .logical_device
                 .queue_submit(
@@ -351,6 +367,15 @@ impl Renderer {
                     current_frame_slot.in_flight_fence,
                 )
                 .unwrap();
+
+            let swapchains = [self.swapchain.swapchain];
+            let image_indices = [swapchain_image_slot.image_index];
+
+            let present_info = vk::PresentInfoKHR::default()
+                .wait_semaphores(&signal_semaphores)
+                .swapchains(&swapchains)
+                .image_indices(&image_indices);
+
             self.swapchain
                 .loader
                 .queue_present(device_context.queue, &present_info)
@@ -358,8 +383,18 @@ impl Renderer {
         }
     }
 
+    pub fn screen_to_world(&self, screen_position: Vec2) -> Vec2 {
+        let half_size = self.swapchain.extent_as_vec2() * 0.5;
+        let ndc = screen_position / half_size - 1.0;
+
+        let world_scale = Vec2::new(self.swapchain.aspect_ratio(), 1.0);
+
+        self.camera_position + (ndc * world_scale) / self.camera_zoom
+    }
+
     pub fn destroy(&self, device: &ash::Device) {
         self.swapchain.destroy(device);
+        self.frame_slot_carousel.destroy(device);
         unsafe { self.surface_loader.destroy_surface(self.surface, None) };
 
         unsafe {

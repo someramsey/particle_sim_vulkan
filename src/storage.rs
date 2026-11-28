@@ -1,5 +1,3 @@
-use std::println;
-
 use ash::vk;
 
 use crate::{
@@ -8,9 +6,11 @@ use crate::{
     device_context::DeviceContext,
 };
 
-pub const CELL_SIZE: f32 = 16.0;
+pub const PARTICLE_VISUAL_SIZE: f32 = 1.0;
+pub const CELL_SIZE: f32 = 32.0;
 pub const CELL_CAPACITY: u32 = 256;
 pub const GRID_LENGTH: u32 = 20;
+pub const WORLD_SIZE: f32 = GRID_LENGTH as f32 * CELL_SIZE;
 pub const TOTAL_CELL_COUNT: u32 = GRID_LENGTH * GRID_LENGTH;
 pub const TOTAL_CAPACITY: u32 = TOTAL_CELL_COUNT * CELL_CAPACITY;
 
