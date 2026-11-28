@@ -4,11 +4,9 @@ use ash::{
 };
 use std::io::Cursor;
 
-#[derive(Clone, Copy)]
 pub struct TimestampSupport {
     pub valid_bits: u32,
     pub period_ns: f32,
-    pub mask: u64,
 }
 
 struct PhysicalDeviceCandidate {
@@ -66,10 +64,6 @@ impl PhysicalDeviceCandidate {
         let timestamp_support = (family.timestamp_valid_bits > 0).then(|| TimestampSupport {
             valid_bits: family.timestamp_valid_bits,
             period_ns: properties.limits.timestamp_period,
-            mask: match family.timestamp_valid_bits {
-                64.. => u64::MAX,
-                bits => (1u64 << bits) - 1,
-            },
         });
 
         Some(PhysicalDeviceCandidate {
@@ -118,12 +112,17 @@ impl PhysicalDeviceCandidate {
     }
 
     fn device_supports_features(instance: &ash::Instance, device: vk::PhysicalDevice) -> bool {
-        let mut features = vk::PhysicalDeviceVulkan13Features::default();
-        let mut query = vk::PhysicalDeviceFeatures2::default().push_next(&mut features);
+        let mut features12 = vk::PhysicalDeviceVulkan12Features::default();
+        let mut features13 = vk::PhysicalDeviceVulkan13Features::default();
+        let mut query = vk::PhysicalDeviceFeatures2::default()
+            .push_next(&mut features12)
+            .push_next(&mut features13);
 
         unsafe { instance.get_physical_device_features2(device, &mut query) };
 
-        return features.synchronization2 == vk::TRUE && features.dynamic_rendering == vk::TRUE;
+        return features12.host_query_reset == vk::TRUE
+            && features13.synchronization2 == vk::TRUE
+            && features13.dynamic_rendering == vk::TRUE;
     }
 
     fn queue_family_supports_surface(
@@ -154,7 +153,8 @@ impl DeviceContext {
         let device_extension_names = [khr::swapchain::NAME.as_ptr()];
 
         //keep the same as the filter for device candidates
-        let mut features = vk::PhysicalDeviceVulkan13Features::default()
+        let mut features12 = vk::PhysicalDeviceVulkan12Features::default().host_query_reset(true);
+        let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
             .synchronization2(true)
             .dynamic_rendering(true);
 
@@ -165,7 +165,8 @@ impl DeviceContext {
         let device_create_info = vk::DeviceCreateInfo::default()
             .enabled_extension_names(&device_extension_names)
             .queue_create_infos(&queue_infos)
-            .push_next(&mut features);
+            .push_next(&mut features12)
+            .push_next(&mut features13);
 
         unsafe {
             instance

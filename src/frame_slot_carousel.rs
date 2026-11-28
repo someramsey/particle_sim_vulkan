@@ -1,13 +1,16 @@
 use ash::vk;
 
-use crate::device_context::DeviceContext;
-
-pub const IN_FLIGHT_FRAME_COUNT: usize = 3;
+use crate::{
+    device_context::DeviceContext,
+    renderer::IN_FLIGHT_FRAME_COUNT,
+    time_recorder::{TimeRecorder, TimestampTicket},
+};
 
 pub struct FrameSlot {
     pub command_buffer: vk::CommandBuffer,
     pub in_flight_fence: vk::Fence,
     pub image_acquired_semaphore: vk::Semaphore,
+    pub timestamp_ticket: TimestampTicket,
 }
 
 pub struct FrameSlotCarousel {
@@ -17,7 +20,7 @@ pub struct FrameSlotCarousel {
 }
 
 impl FrameSlotCarousel {
-    pub fn create(device_context: &DeviceContext) -> Self {
+    pub fn create(device_context: &DeviceContext, time_recorder: &mut TimeRecorder) -> Self {
         let command_pool =
             device_context.create_command_pool(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
 
@@ -46,6 +49,7 @@ impl FrameSlotCarousel {
                     command_buffer,
                     in_flight_fence,
                     image_acquired_semaphore,
+                    timestamp_ticket: time_recorder.create_timestamp_ticket(),
                 }
             })
             .collect();
@@ -63,12 +67,13 @@ impl FrameSlotCarousel {
         &self.slots[slot_index]
     }
 
-    pub fn destroy(&self, device: &ash::Device) {
+    pub fn destroy(self, device: &ash::Device) {
         unsafe {
-            for slot in &self.slots {
+            for slot in self.slots {
                 device.destroy_fence(slot.in_flight_fence, None);
                 device.destroy_semaphore(slot.image_acquired_semaphore, None);
             }
+
             device.destroy_command_pool(self.command_pool, None);
         }
     }

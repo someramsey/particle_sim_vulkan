@@ -12,9 +12,11 @@ use crate::{
         WORLD_SIZE,
     },
     swapchain_context::SwapchainContext,
+    time_recorder::TimeRecorder,
 };
 
 pub const CLEAR_COLOR: [f32; 4] = [0.1, 0.1, 0.1, 1.0];
+pub const IN_FLIGHT_FRAME_COUNT: usize = 3;
 
 pub const COLOR_RANGE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
     aspect_mask: vk::ImageAspectFlags::COLOR,
@@ -41,6 +43,7 @@ pub struct Renderer {
     swapchain: SwapchainContext,
     pipeline: vk::Pipeline,
     pipeline_layout: vk::PipelineLayout,
+    time_recorder: TimeRecorder,
     frame_slot_carousel: FrameSlotCarousel,
     pub camera_position: Vec2,
     pub camera_zoom: f32,
@@ -51,7 +54,7 @@ impl Renderer {
         instance: &ash::Instance,
         device_context: &DeviceContext,
         surface_loader: khr::surface::Instance,
-        particle_storage: &Storage,
+        storage: &Storage,
         surface: vk::SurfaceKHR,
         window_width: u32,
         window_height: u32,
@@ -65,10 +68,11 @@ impl Renderer {
             window_height,
         );
 
-        let frame_slot_carousel = FrameSlotCarousel::create(&device_context);
+        let mut time_recorder = TimeRecorder::create(device_context, IN_FLIGHT_FRAME_COUNT as u32);
+        let frame_slot_carousel = FrameSlotCarousel::create(&device_context, &mut time_recorder);
 
         let (pipeline, pipeline_layout) =
-            Self::create_pipeline(device_context, swapchain.format, particle_storage);
+            Self::create_pipeline(device_context, swapchain.format, storage);
 
         Renderer {
             surface_loader,
@@ -76,6 +80,7 @@ impl Renderer {
             swapchain,
             pipeline,
             pipeline_layout,
+            time_recorder,
             frame_slot_carousel,
             camera_position: Vec2::default(),
             camera_zoom: 0.01,
@@ -307,6 +312,13 @@ impl Renderer {
                 0,
                 push_constants_bytes,
             );
+
+            self.time_recorder.begin_timing(
+                device_context,
+                current_frame_slot.command_buffer,
+                current_frame_slot.timestamp_ticket,
+            );
+
             device.cmd_begin_rendering(current_frame_slot.command_buffer, &rendering_info);
             device.cmd_draw(current_frame_slot.command_buffer, 4, TOTAL_CAPACITY, 0, 0);
             device.cmd_end_rendering(current_frame_slot.command_buffer);
@@ -342,6 +354,12 @@ impl Renderer {
                 vk::PipelineStageFlags2::BOTTOM_OF_PIPE,
                 vk::AccessFlags2::NONE,
             ),
+        );
+
+        self.time_recorder.end_timing(
+            device_context,
+            current_frame_slot.command_buffer,
+            current_frame_slot.timestamp_ticket,
         );
 
         unsafe {
@@ -396,9 +414,11 @@ impl Renderer {
         self.camera_position + (ndc * world_scale) / self.camera_zoom
     }
 
-    pub fn destroy(&self, device: &ash::Device) {
+    pub fn destroy(self, device: &ash::Device) {
+        self.time_recorder.destroy(device);
         self.swapchain.destroy(device);
         self.frame_slot_carousel.destroy(device);
+
         unsafe { self.surface_loader.destroy_surface(self.surface, None) };
 
         unsafe {

@@ -4,7 +4,7 @@ use winit::raw_window_handle;
 
 use crate::{
     buffer_manager::BufferManager, compute_worker::ComputeWorker, device_context::DeviceContext,
-    renderer::Renderer, storage::Storage,
+    renderer::Renderer, storage::Storage, time_recorder::TimeRecorder,
 };
 
 pub struct Simulation {
@@ -18,33 +18,7 @@ pub struct Simulation {
 }
 
 impl Simulation {
-    unsafe fn create_instance(
-        entry: &ash::Entry,
-        enabled_extension_names: &[*const c_char],
-    ) -> ash::Instance {
-        unsafe {
-            let app_info =
-                vk::ApplicationInfo::default().api_version(vk::make_api_version(0, 1, 3, 0));
-
-            let validation_layers = [c"VK_LAYER_KHRONOS_validation".as_ptr()];
-            let layers: &[*const c_char] = if cfg!(debug_assertions) {
-                &validation_layers
-            } else {
-                &[]
-            };
-
-            let info = vk::InstanceCreateInfo::default()
-                .application_info(&app_info)
-                .enabled_layer_names(layers)
-                .enabled_extension_names(enabled_extension_names);
-
-            entry
-                .create_instance(&info, None)
-                .expect("Failed to create Vulkan instance")
-        }
-    }
-
-    pub unsafe fn create(
+    pub fn create(
         display_handle: raw_window_handle::RawDisplayHandle,
         window_handle: raw_window_handle::RawWindowHandle,
         window_width: u32,
@@ -83,13 +57,38 @@ impl Simulation {
 
             Simulation {
                 instance,
-                _entry: entry,
                 device_context,
                 buffer_manager,
                 storage,
                 renderer,
                 compute_worker,
+                _entry: entry,
             }
+        }
+    }
+
+    fn create_instance(
+        entry: &ash::Entry,
+        enabled_extension_names: &[*const c_char],
+    ) -> ash::Instance {
+        let app_info = vk::ApplicationInfo::default().api_version(vk::make_api_version(0, 1, 3, 0));
+
+        let validation_layers = [c"VK_LAYER_KHRONOS_validation".as_ptr()];
+        let layers: &[*const c_char] = if cfg!(debug_assertions) {
+            &validation_layers
+        } else {
+            &[]
+        };
+
+        let info = vk::InstanceCreateInfo::default()
+            .application_info(&app_info)
+            .enabled_layer_names(layers)
+            .enabled_extension_names(enabled_extension_names);
+
+        unsafe {
+            entry
+                .create_instance(&info, None)
+                .expect("Failed to create Vulkan instance")
         }
     }
 
@@ -108,15 +107,14 @@ impl Simulation {
         let device = &self.device_context.logical_device;
         unsafe { device.device_wait_idle().unwrap() };
 
-        
         self.compute_worker.destroy(device);
         self.renderer.destroy(device);
         self.storage
             .destroy(&self.device_context, &mut self.buffer_manager);
 
-        drop(self.buffer_manager);
-
+        self.buffer_manager.destroy();
         self.device_context.destroy();
+
         unsafe { self.instance.destroy_instance(None) };
     }
 }

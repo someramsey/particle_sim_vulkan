@@ -93,4 +93,8 @@ impl BufferManager {
 
         allocator.free(buffer.allocation).unwrap();
     }
+
+    pub fn destroy(self) {
+        drop(self);
+    }
 }

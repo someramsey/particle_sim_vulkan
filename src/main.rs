@@ -20,14 +20,14 @@ use crate::simulation::Simulation;
 
 mod buffer_manager;
 mod compute_worker;
+mod debug_renderer;
 mod device_context;
 mod frame_slot_carousel;
 mod renderer;
 mod simulation;
 mod storage;
-mod swapchain_context; 
-mod debug_renderer;
-mod timer_manager;
+mod swapchain_context;
+mod time_recorder;
 
 struct State {
     simulation: Simulation,
