@@ -1,13 +1,14 @@
-use std::time::Instant;
+use std::{println, time::Instant};
 
 use ash::vk;
 
 use crate::{
     device_context::DeviceContext,
     storage::{CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, Storage, TOTAL_CAPACITY},
+    time_recorder::{self, TimeRecorder, TimestampTicket},
 };
 
-const MAX_SIM_DT: f32 = 1.0 / 20.0;
+const SIM_DELTATIME: f32 = 1.0 / 60.0;
 const WORKGROUP_SIZE: u32 = 64;
 pub const INTERACTION_RADIUS: f32 = 12.0;
 
@@ -37,17 +38,19 @@ impl Direction {
 }
 
 pub struct ComputeWorker {
-    pub pipeline: vk::Pipeline,
-    pub pipeline_layout: vk::PipelineLayout,
+    pipeline: vk::Pipeline,
+    pipeline_layout: vk::PipelineLayout,
 
-    pub command_pool: vk::CommandPool,
-    pub command_buffer: vk::CommandBuffer,
-    pub is_done_fence: vk::Fence,
+    command_pool: vk::CommandPool,
+    command_buffer: vk::CommandBuffer,
+    is_done_fence: vk::Fence,
+
+    step_in_flight: bool,
+
+    time_recorder: TimeRecorder,
+    timestamp_ticket: TimestampTicket,
 
     pub direction: Direction,
-
-    pub last_submit: Instant,
-    pub step_in_flight: bool,
 }
 
 impl ComputeWorker {
@@ -71,6 +74,9 @@ impl ComputeWorker {
 
         let (pipeline, pipeline_layout) = Self::create_pipeline(device_context, storage);
 
+        let mut time_recorder = TimeRecorder::create(device_context, 1);
+        let timestamp_ticket = time_recorder.create_timestamp_ticket();
+
         ComputeWorker {
             command_pool,
             command_buffer,
@@ -78,8 +84,9 @@ impl ComputeWorker {
             pipeline_layout,
             direction: Direction::Forward,
             is_done_fence,
-            last_submit: Instant::now(),
             step_in_flight: false,
+            time_recorder,
+            timestamp_ticket,
         }
     }
 
@@ -127,12 +134,6 @@ impl ComputeWorker {
         }
     }
 
-    fn delta_time(&self, now: Instant) -> f32 {
-        now.duration_since(self.last_submit)
-            .as_secs_f32()
-            .min(MAX_SIM_DT)
-    }
-
     //TODO: implement chunking
     pub fn step(&mut self, device_context: &DeviceContext, storage: &Storage) {
         let device = &device_context.logical_device;
@@ -150,10 +151,8 @@ impl ComputeWorker {
             self.direction = self.direction.invert();
         }
 
-        let now = Instant::now();
-
         let push_constants = ComputePushConstants {
-            deltatime: self.delta_time(now),
+            deltatime: SIM_DELTATIME,
             cell_size: CELL_SIZE,
             interaction_radius: INTERACTION_RADIUS,
             grid_length: GRID_LENGTH,
@@ -170,8 +169,17 @@ impl ComputeWorker {
                 .begin_command_buffer(self.command_buffer, &info)
                 .unwrap();
 
+            self.time_recorder.begin_timing(
+                device_context,
+                self.command_buffer,
+                self.timestamp_ticket,
+            );
+
             let before_fill = [vk::MemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::VERTEX_SHADER )
+                .src_stage_mask(
+                    vk::PipelineStageFlags2::COMPUTE_SHADER
+                        | vk::PipelineStageFlags2::VERTEX_SHADER,
+                )
                 .src_access_mask(
                     vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE,
                 )
@@ -239,6 +247,13 @@ impl ComputeWorker {
                 1,
                 1,
             );
+
+            self.time_recorder.end_timing(
+                device_context,
+                self.command_buffer,
+                self.timestamp_ticket,
+            );
+
             device.end_command_buffer(self.command_buffer).unwrap();
 
             let command_buffers = [self.command_buffer];
@@ -249,10 +264,11 @@ impl ComputeWorker {
         }
 
         self.step_in_flight = true;
-        self.last_submit = now;
     }
 
-    pub fn destroy(&self, device: &ash::Device) {
+    pub fn destroy(self, device: &ash::Device) {
+        self.time_recorder.destroy(device);
+
         unsafe {
             device.destroy_fence(self.is_done_fence, None);
             device.destroy_command_pool(self.command_pool, None);

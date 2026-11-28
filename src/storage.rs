@@ -8,8 +8,8 @@ use crate::{
 
 pub const PARTICLE_VISUAL_SIZE: f32 = 1.0;
 pub const CELL_SIZE: f32 = 32.0;
-pub const CELL_CAPACITY: u32 = 256;
-pub const GRID_LENGTH: u32 = 20;
+pub const CELL_CAPACITY: u32 = 128;
+pub const GRID_LENGTH: u32 = 200;
 pub const WORLD_SIZE: f32 = GRID_LENGTH as f32 * CELL_SIZE;
 pub const TOTAL_CELL_COUNT: u32 = GRID_LENGTH * GRID_LENGTH;
 pub const TOTAL_CAPACITY: u32 = TOTAL_CELL_COUNT * CELL_CAPACITY;
@@ -21,7 +21,7 @@ struct Particle {
     velocity: [f32; 2],
 }
 
-const INITIAL_FILL: u32 = 30;
+const INITIAL_FILL: u32 = CELL_CAPACITY / 4 * 3;
 
 fn populate_cells() -> (Vec<Particle>, Vec<u32>) {
     let mut particles = vec![
