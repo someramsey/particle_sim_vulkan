@@ -122,43 +122,48 @@ impl Storage {
         let counts_buffer_size: u64 = TOTAL_CELL_COUNT as u64 * size_of::<u32>() as u64;
 
         let particles_buffer_a = buffer_manager.create_buffer(
-            device_context,
-            "Particles A",
             particle_buffer_size,
-            gpu_allocator::MemoryLocation::GpuOnly,
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+            vk_mem::AllocationCreateInfo {
+                required_flags: vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                ..Default::default()
+            },
         );
 
         let counts_buffer_a = buffer_manager.create_buffer(
-            device_context,
-            "Counts A",
             counts_buffer_size,
-            gpu_allocator::MemoryLocation::GpuOnly,
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+            vk_mem::AllocationCreateInfo {
+                required_flags: vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                ..Default::default()
+            },
         );
 
         let particles_buffer_b = buffer_manager.create_buffer(
-            device_context,
-            "Particles B",
             particle_buffer_size,
-            gpu_allocator::MemoryLocation::GpuOnly,
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+            vk_mem::AllocationCreateInfo {
+                required_flags: vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                ..Default::default()
+            },
         );
 
         let counts_buffer_b = buffer_manager.create_buffer(
-            device_context,
-            "Counts B",
             counts_buffer_size,
-            gpu_allocator::MemoryLocation::GpuOnly,
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+            vk_mem::AllocationCreateInfo {
+                required_flags: vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                ..Default::default()
+            },
         );
 
         let arrival_counts_buffer = buffer_manager.create_buffer(
-            device_context,
-            "Arrival Counts",
             counts_buffer_size,
-            gpu_allocator::MemoryLocation::GpuOnly,
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+            vk_mem::AllocationCreateInfo {
+                required_flags: vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                ..Default::default()
+            },
         );
 
         let init_descriptor_set =
@@ -224,40 +229,42 @@ impl Storage {
             &counts_buffer_a,
         );
 
-        {
-            let (particles, counts) = populate_cells();
+        let (particles, counts) = populate_cells();
 
-            let mut particle_staging = buffer_manager.create_buffer(
-                device_context,
-                "Particle staging",
-                particle_buffer_size,
-                gpu_allocator::MemoryLocation::CpuToGpu,
-                vk::BufferUsageFlags::TRANSFER_SRC,
-            );
-            let mut counts_staging = buffer_manager.create_buffer(
-                device_context,
-                "Counts staging",
-                counts_buffer_size,
-                gpu_allocator::MemoryLocation::CpuToGpu,
-                vk::BufferUsageFlags::TRANSFER_SRC,
-            );
+        let allocation_info = vk_mem::AllocationCreateInfo {
+            usage: vk_mem::MemoryUsage::AutoPreferHost,
+            flags: vk_mem::AllocationCreateFlags::HOST_ACCESS_SEQUENTIAL_WRITE,
+            ..Default::default()
+        };
 
-            particle_staging.write_from_slice(bytemuck::cast_slice(&particles));
-            counts_staging.write_from_slice(bytemuck::cast_slice(&counts));
+        let mut particle_staging = buffer_manager.create_buffer(
+            particle_buffer_size,
+            vk::BufferUsageFlags::TRANSFER_SRC,
+            allocation_info.clone(),
+        );
+        let mut counts_staging = buffer_manager.create_buffer(
+            counts_buffer_size,
+            vk::BufferUsageFlags::TRANSFER_SRC,
+            allocation_info.clone(),
+        );
 
-            Self::upload_staging_buffer(
-                device_context,
-                &particle_staging,
-                &counts_staging,
-                &particles_buffer_a,
-                &counts_buffer_a,
-                particle_buffer_size,
-                counts_buffer_size,
-            );
+        buffer_manager
+            .write_to_buffer_from_slice(&mut particle_staging, bytemuck::cast_slice(&particles));
+        buffer_manager
+            .write_to_buffer_from_slice(&mut counts_staging, bytemuck::cast_slice(&counts));
 
-            buffer_manager.destroy_buffer(device_context, particle_staging);
-            buffer_manager.destroy_buffer(device_context, counts_staging);
-        }
+        Self::upload_staging_buffer(
+            device_context,
+            &particle_staging,
+            &counts_staging,
+            &particles_buffer_a,
+            &counts_buffer_a,
+            particle_buffer_size,
+            counts_buffer_size,
+        );
+
+        buffer_manager.destroy_buffer(particle_staging);
+        buffer_manager.destroy_buffer(counts_staging);
 
         Storage {
             descriptor_pool,
@@ -342,11 +349,11 @@ impl Storage {
     }
 
     pub fn destroy(self, device_context: &DeviceContext, buffer_manager: &mut BufferManager) {
-        buffer_manager.destroy_buffer(device_context, self.particles_buffer_a);
-        buffer_manager.destroy_buffer(device_context, self.counts_buffer_a);
-        buffer_manager.destroy_buffer(device_context, self.particles_buffer_b);
-        buffer_manager.destroy_buffer(device_context, self.counts_buffer_b);
-        buffer_manager.destroy_buffer(device_context, self.arrival_counts_buffer);
+        buffer_manager.destroy_buffer(self.particles_buffer_a);
+        buffer_manager.destroy_buffer(self.counts_buffer_a);
+        buffer_manager.destroy_buffer(self.particles_buffer_b);
+        buffer_manager.destroy_buffer(self.counts_buffer_b);
+        buffer_manager.destroy_buffer(self.arrival_counts_buffer);
 
         unsafe {
             device_context

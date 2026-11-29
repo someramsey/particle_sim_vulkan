@@ -1,7 +1,8 @@
-use std::println;
+use std::sync::Arc;
 
 use ash::{khr, vk};
 use glam::Vec2;
+use vk_mem::Allocator;
 
 use crate::{
     debug_renderer,
@@ -45,6 +46,7 @@ pub struct Renderer {
     pipeline_layout: vk::PipelineLayout,
     time_recorder: TimeRecorder,
     frame_slot_carousel: FrameSlotCarousel,
+    egui_renderer: egui_ash_renderer::Renderer,
     pub camera_position: Vec2,
     pub camera_zoom: f32,
 }
@@ -56,6 +58,7 @@ impl Renderer {
         surface_loader: khr::surface::Instance,
         storage: &Storage,
         surface: vk::SurfaceKHR,
+        allocator: Arc<Allocator>,
         window_width: u32,
         window_height: u32,
     ) -> Self {
@@ -74,6 +77,20 @@ impl Renderer {
         let (pipeline, pipeline_layout) =
             Self::create_pipeline(device_context, swapchain.format, storage);
 
+        let egui_renderer = egui_ash_renderer::Renderer::with_vk_mem_allocator(
+            allocator,
+            device_context.logical_device.clone(),
+            egui_ash_renderer::DynamicRendering {
+                color_attachment_format: swapchain.format,
+                depth_attachment_format: None,
+            },
+            egui_ash_renderer::Options {
+                in_flight_frames: IN_FLIGHT_FRAME_COUNT,
+                ..Default::default()
+            },
+        )
+        .expect("Failed to create Egui Renderer");
+
         Renderer {
             surface_loader,
             surface,
@@ -82,6 +99,7 @@ impl Renderer {
             pipeline_layout,
             time_recorder,
             frame_slot_carousel,
+            egui_renderer,
             camera_position: Vec2::default(),
             camera_zoom: 0.01,
         }
