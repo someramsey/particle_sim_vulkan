@@ -120,7 +120,7 @@ impl SwapchainContext {
     }
 
     pub fn acquire_image(&self, image_acquired_semaphore: vk::Semaphore) -> &SwapchainImageSlot {
-        let (image_index, suboptimal) = unsafe {
+        let (image_index, _suboptimal) = unsafe {
             self.loader
                 .acquire_next_image(
                     self.swapchain,

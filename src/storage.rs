@@ -2,7 +2,7 @@ use ash::vk;
 
 use crate::{
     buffer_manager::{Buffer, BufferManager},
-    compute_worker::Direction,
+    processor::Direction,
     device_context::DeviceContext,
 };
 

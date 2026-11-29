@@ -8,8 +8,6 @@ pub struct Buffer {
     pub allocation: Allocation,
 }
 
-impl Buffer {}
-
 pub struct BufferManager(Arc<Allocator>);
 
 impl BufferManager {

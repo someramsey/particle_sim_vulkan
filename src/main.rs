@@ -1,3 +1,15 @@
+mod buffer_manager;
+mod debug_renderer;
+mod device_context;
+mod frame_slot_carousel;
+mod gui;
+mod processor;
+mod renderer;
+mod simulation;
+mod storage;
+mod swapchain_context;
+mod time_recorder;
+
 use glam::Vec2;
 use std::sync::Arc;
 use winit::{
@@ -10,18 +22,6 @@ use winit::{
 };
 
 use crate::{gui::Gui, simulation::Simulation};
-
-mod buffer_manager;
-mod compute_worker;
-mod debug_renderer;
-mod device_context;
-mod frame_slot_carousel;
-mod gui;
-mod renderer;
-mod simulation;
-mod storage;
-mod swapchain_context;
-mod time_recorder;
 
 struct State {
     simulation: Simulation,

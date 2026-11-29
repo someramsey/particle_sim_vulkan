@@ -1,11 +1,9 @@
-use std::{println, time::Instant};
-
 use ash::vk;
 
 use crate::{
     device_context::DeviceContext,
     storage::{CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, Storage, TOTAL_CAPACITY},
-    time_recorder::{self, TimeRecorder, TimestampTicket},
+    time_recorder::{TimeRecorder, TimestampTicket},
 };
 
 const SIM_DELTATIME: f32 = 1.0 / 60.0;
@@ -37,7 +35,7 @@ impl Direction {
     }
 }
 
-pub struct ComputeWorker {
+pub struct Processor {
     pipeline: vk::Pipeline,
     pipeline_layout: vk::PipelineLayout,
 
@@ -53,7 +51,7 @@ pub struct ComputeWorker {
     pub direction: Direction,
 }
 
-impl ComputeWorker {
+impl Processor {
     pub fn create(device_context: &DeviceContext, storage: &Storage) -> Self {
         let command_pool =
             device_context.create_command_pool(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
@@ -77,7 +75,7 @@ impl ComputeWorker {
         let mut time_recorder = TimeRecorder::create(device_context, 1);
         let timestamp_ticket = time_recorder.create_timestamp_ticket();
 
-        ComputeWorker {
+        Processor {
             command_pool,
             command_buffer,
             pipeline,

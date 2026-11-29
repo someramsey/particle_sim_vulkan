@@ -3,13 +3,13 @@ use std::{os::raw::c_char, sync::Arc};
 use winit::raw_window_handle;
 
 use crate::{
-    gui::EguiFrame, buffer_manager::BufferManager, compute_worker::ComputeWorker,
-    device_context::DeviceContext, renderer::Renderer, storage::Storage,
+    buffer_manager::BufferManager, device_context::DeviceContext, gui::EguiFrame,
+    processor::Processor, renderer::Renderer, storage::Storage,
 };
 
 pub struct Simulation {
     pub renderer: Renderer,
-    compute_worker: ComputeWorker,
+    processor: Processor,
     storage: Storage,
     buffer_manager: BufferManager,
     device_context: DeviceContext,
@@ -63,7 +63,7 @@ impl Simulation {
                 window_height,
             );
 
-            let compute_worker = ComputeWorker::create(&device_context, &storage);
+            let processor = Processor::create(&device_context, &storage);
 
             Simulation {
                 instance,
@@ -71,7 +71,7 @@ impl Simulation {
                 buffer_manager,
                 storage,
                 renderer,
-                compute_worker,
+                processor,
                 _entry: entry,
             }
         }
@@ -103,13 +103,12 @@ impl Simulation {
     }
 
     pub fn step(&mut self, egui_frame: EguiFrame) {
-        self.compute_worker
-            .step(&self.device_context, &self.storage);
+        self.processor.step(&self.device_context, &self.storage);
 
         self.renderer.step(
             &self.device_context,
             self.storage
-                .descriptor_set_from_direction(self.compute_worker.direction.invert()),
+                .descriptor_set_from_direction(self.processor.direction.invert()),
             egui_frame,
         );
     }
@@ -118,7 +117,7 @@ impl Simulation {
         let device = &self.device_context.logical_device;
         unsafe { device.device_wait_idle().unwrap() };
 
-        self.compute_worker.destroy(device);
+        self.processor.destroy(device);
         self.renderer.destroy(device);
         self.storage
             .destroy(&self.device_context, &mut self.buffer_manager);

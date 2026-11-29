@@ -1,14 +1,16 @@
-use std::{collections::VecDeque, sync::Arc};
+use std::sync::Arc;
 
 use ash::{khr, vk};
 use glam::Vec2;
 use vk_mem::Allocator;
 
 use crate::{
-    device_context::DeviceContext, frame_slot_carousel::FrameSlotCarousel, gui::{EguiFrame, GuiRenderer}, storage::{
-        CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, PARTICLE_VISUAL_SIZE, Storage, TOTAL_CAPACITY,
-        WORLD_SIZE,
-    }, swapchain_context::SwapchainContext, time_recorder::TimeRecorder,
+    device_context::DeviceContext,
+    frame_slot_carousel::FrameSlotCarousel,
+    gui::{EguiFrame, GuiRenderer},
+    storage::{CELL_CAPACITY, PARTICLE_VISUAL_SIZE, Storage, TOTAL_CAPACITY, WORLD_SIZE},
+    swapchain_context::SwapchainContext,
+    time_recorder::TimeRecorder,
 };
 
 pub const CLEAR_COLOR: [f32; 4] = [0.1, 0.1, 0.1, 1.0];
