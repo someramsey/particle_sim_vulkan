@@ -1,97 +1,52 @@
-use ash::vk;
-use gpu_allocator::vulkan as gpua_vk;
+use std::sync::Arc;
 
-use crate::device_context::DeviceContext;
+use ash::vk;
+use vk_mem::{Alloc, Allocation, Allocator};
 
 pub struct Buffer {
     pub handle: vk::Buffer,
-    pub allocation: gpua_vk::Allocation,
+    pub allocation: Allocation,
 }
 
-impl Buffer {
-    pub fn write_from_slice(&mut self, data: &[u8]) {
-        let slice = self
-            .allocation
-            .mapped_slice_mut()
-            .expect("buffer is not host visible");
+impl Buffer {}
 
-        slice[..data.len()].copy_from_slice(data);
-    }
-}
-
-pub struct BufferManager(gpua_vk::Allocator);
+pub struct BufferManager(Arc<Allocator>);
 
 impl BufferManager {
-    pub fn create(instance: &ash::Instance, device_context: &DeviceContext) -> Self {
-        let allocator = gpua_vk::Allocator::new(&gpua_vk::AllocatorCreateDesc {
-            instance: instance.clone(),
-            device: device_context.logical_device.clone(),
-            physical_device: device_context.physical_device,
-            buffer_device_address: false,
-            debug_settings: Default::default(),
-            allocation_sizes: Default::default(),
-        })
-        .unwrap();
-
+    pub fn create(allocator: Arc<Allocator>) -> Self {
         BufferManager(allocator)
     }
 
     pub fn create_buffer(
         &mut self,
-        device_context: &DeviceContext,
-        name: &str,
         size: u64,
-        location: gpu_allocator::MemoryLocation,
         usage: vk::BufferUsageFlags,
+        allocation_create_info: vk_mem::AllocationCreateInfo,
     ) -> Buffer {
         let Self(allocator) = self;
 
-        let handle = unsafe {
-            device_context
-                .logical_device
-                .create_buffer(
-                    &vk::BufferCreateInfo::default().usage(usage).size(size),
-                    None,
-                )
-                .unwrap()
-        };
+        let buffer_info = vk::BufferCreateInfo::default().usage(usage).size(size);
 
-        let memory_requirements = unsafe {
-            device_context
-                .logical_device
-                .get_buffer_memory_requirements(handle)
-        };
-
-        let allocation = allocator
-            .allocate(&gpua_vk::AllocationCreateDesc {
-                name,
-                linear: true,
-                requirements: memory_requirements,
-                location,
-                allocation_scheme: gpua_vk::AllocationScheme::GpuAllocatorManaged,
-            })
-            .unwrap();
-
-        unsafe {
-            device_context
-                .logical_device
-                .bind_buffer_memory(handle, allocation.memory(), allocation.offset())
-                .unwrap()
-        };
+        let (handle, allocation) =
+            unsafe { allocator.create_buffer(&buffer_info, &allocation_create_info) }.unwrap();
 
         Buffer { handle, allocation }
     }
 
-    pub fn destroy_buffer(&mut self, device_context: &DeviceContext, buffer: Buffer) {
+    pub fn write_to_buffer_from_slice(&self, buffer: &mut Buffer, data: &[u8]) {
         let Self(allocator) = self;
 
         unsafe {
-            device_context
-                .logical_device
-                .destroy_buffer(buffer.handle, None)
-        };
+            let ptr = allocator.map_memory(&mut buffer.allocation).unwrap();
+            std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
+            allocator.unmap_memory(&mut buffer.allocation);
+        }
+    }
 
-        allocator.free(buffer.allocation).unwrap();
+    pub fn destroy_buffer(&mut self, mut buffer: Buffer) {
+        let Self(allocator) = self;
+
+        unsafe { allocator.destroy_buffer(buffer.handle, &mut buffer.allocation) };
     }
 
     pub fn destroy(self) {

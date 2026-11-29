@@ -1,10 +1,10 @@
 use ash::{khr, vk};
-use std::os::raw::c_char;
+use std::{os::raw::c_char, sync::Arc};
 use winit::raw_window_handle;
 
 use crate::{
-    buffer_manager::BufferManager, compute_worker::ComputeWorker, device_context::DeviceContext,
-    renderer::Renderer, storage::Storage, time_recorder::TimeRecorder,
+    gui::EguiFrame, buffer_manager::BufferManager, compute_worker::ComputeWorker,
+    device_context::DeviceContext, renderer::Renderer, storage::Storage,
 };
 
 pub struct Simulation {
@@ -39,7 +39,16 @@ impl Simulation {
 
             let device_context = DeviceContext::create(&instance, &surface_loader, surface);
 
-            let mut buffer_manager = BufferManager::create(&instance, &device_context);
+            let allocator = Arc::new(
+                vk_mem::Allocator::new(vk_mem::AllocatorCreateInfo::new(
+                    &instance,
+                    &device_context.logical_device,
+                    device_context.physical_device,
+                ))
+                .expect("Failed to create allocator"),
+            );
+
+            let mut buffer_manager = BufferManager::create(allocator.clone());
 
             let storage = Storage::create(&device_context, &mut buffer_manager);
 
@@ -49,6 +58,7 @@ impl Simulation {
                 surface_loader,
                 &storage,
                 surface,
+                allocator,
                 window_width,
                 window_height,
             );
@@ -92,7 +102,7 @@ impl Simulation {
         }
     }
 
-    pub fn step(&mut self) {
+    pub fn step(&mut self, egui_frame: EguiFrame) {
         self.compute_worker
             .step(&self.device_context, &self.storage);
 
@@ -100,6 +110,7 @@ impl Simulation {
             &self.device_context,
             self.storage
                 .descriptor_set_from_direction(self.compute_worker.direction.invert()),
+            egui_frame,
         );
     }
 

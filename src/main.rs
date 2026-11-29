@@ -1,12 +1,5 @@
-use anyhow::Result;
 use glam::Vec2;
-use std::{
-    io::Cursor,
-    mem::offset_of,
-    println,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::sync::Arc;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -16,13 +9,14 @@ use winit::{
     window::{Window, WindowButtons, WindowId},
 };
 
-use crate::simulation::Simulation;
+use crate::{gui::Gui, simulation::Simulation};
 
 mod buffer_manager;
 mod compute_worker;
 mod debug_renderer;
 mod device_context;
 mod frame_slot_carousel;
+mod gui;
 mod renderer;
 mod simulation;
 mod storage;
@@ -32,6 +26,7 @@ mod time_recorder;
 struct State {
     simulation: Simulation,
     window: Arc<Window>,
+    gui: Gui,
     panning: bool,
     mouse_position: Vec2,
 }
@@ -65,76 +60,77 @@ impl ApplicationHandler for App {
             .with_resizable(false)
             .with_enabled_buttons(WindowButtons::CLOSE);
 
-        let window = event_loop
-            .create_window(attrs)
-            .expect("Failed to create window");
+        let window = Arc::new(
+            event_loop
+                .create_window(attrs)
+                .expect("Failed to create window"),
+        );
 
-        unsafe {
-            let vulkan_context = Simulation::create(
-                event_loop.display_handle().unwrap().as_raw(),
-                window.window_handle().unwrap().as_raw(),
-                WINDOW_WIDTH,
-                WINDOW_HEIGHT,
-            );
+        let simulation = Simulation::create(
+            event_loop.display_handle().unwrap().as_raw(),
+            window.window_handle().unwrap().as_raw(),
+            WINDOW_WIDTH,
+            WINDOW_HEIGHT,
+        );
 
-            self.state = Some(State {
-                simulation: vulkan_context,
-                window: Arc::new(window),
-                mouse_position: Vec2::default(),
-                panning: false,
-            });
-        }
+        let gui = Gui::create(window.as_ref());
+
+        self.state = Some(State {
+            simulation,
+            window,
+            gui,
+            mouse_position: Vec2::default(),
+            panning: false,
+        });
     }
 
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {}
 
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if let Some(graphics) = &mut self.state {
-            graphics.simulation.step();
-        }
+    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+
+        let egui_frame = state.gui.run_frame(&state.window);
+
+        state.simulation.step(egui_frame);
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+
+        let egui_response = state.gui.handle_event(&state.window, &event);
+        let egui_consumed = egui_response.consumed;
+
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::MouseWheel {
-                device_id: _,
-                delta,
-                ..
-            } => {
-                let Some(state) = &mut self.state else {
-                    return;
-                };
 
-                let renderer = &mut state.simulation.renderer;
+            WindowEvent::MouseWheel { delta, .. } => {
+                if !egui_consumed {
+                    let renderer = &mut state.simulation.renderer;
+                    let before = renderer.screen_to_world(state.mouse_position);
 
-                let before = renderer.screen_to_world(state.mouse_position);
+                    renderer.camera_zoom *= match delta {
+                        winit::event::MouseScrollDelta::LineDelta(_, y) => 1.0 + y * 0.1,
+                        winit::event::MouseScrollDelta::PixelDelta(pos) => {
+                            1.0 + (pos.y as f32) * 0.001
+                        }
+                    };
 
-                renderer.camera_zoom *= match delta {
-                    winit::event::MouseScrollDelta::LineDelta(_, y) => 1.0 + y * 0.1,
-                    winit::event::MouseScrollDelta::PixelDelta(pos) => 1.0 + (pos.y as f32) * 0.001,
-                };
-
-                let after = renderer.screen_to_world(state.mouse_position);
-
-                renderer.camera_position += before - after;
+                    let after = renderer.screen_to_world(state.mouse_position);
+                    renderer.camera_position += before - after;
+                }
             }
 
-            WindowEvent::CursorMoved {
-                device_id: _,
-                position,
-            } => {
-                let Some(state) = &mut self.state else {
-                    return;
-                };
-
+            WindowEvent::CursorMoved { position, .. } => {
                 let new_mouse_position = Vec2::new(position.x as f32, position.y as f32);
 
                 if state.panning {
                     let renderer = &mut state.simulation.renderer;
                     let before = renderer.screen_to_world(state.mouse_position);
                     let after = renderer.screen_to_world(new_mouse_position);
-
                     renderer.camera_position += before - after;
                 }
 
@@ -142,19 +138,14 @@ impl ApplicationHandler for App {
             }
 
             WindowEvent::MouseInput {
-                device_id: _,
-                state,
-                button,
+                state: element_state,
+                button: winit::event::MouseButton::Left,
                 ..
-            } => {
-                let Some(app_state) = &mut self.state else {
-                    return;
-                };
+            } => match element_state {
+                winit::event::ElementState::Pressed => state.panning = !egui_consumed,
+                winit::event::ElementState::Released => state.panning = false,
+            },
 
-                if button == winit::event::MouseButton::Left {
-                    app_state.panning = state == winit::event::ElementState::Pressed;
-                }
-            }
             _ => {}
         }
     }
