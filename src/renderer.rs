@@ -8,6 +8,7 @@ use crate::{
     device_context::DeviceContext,
     frame_slot_carousel::FrameSlotCarousel,
     gui::{EguiFrame, GuiRenderer},
+    shader::{shader},
     storage::{CELL_CAPACITY, PARTICLE_VISUAL_SIZE, Storage, TOTAL_CAPACITY, WORLD_SIZE},
     swapchain_context::SwapchainContext,
     time_recorder::TimeRecorder,
@@ -118,10 +119,8 @@ impl Renderer {
                 .unwrap()
         };
 
-        let vert_module =
-            device_context.compile_shader_module(include_bytes!("../built_shaders/vert.spv"));
-        let frag_module =
-            device_context.compile_shader_module(include_bytes!("../built_shaders/frag.spv"));
+        let vert_module = device_context.create_shader_module(shader!("graphics.vertexMain.spv"));
+        let frag_module = device_context.create_shader_module(shader!("graphics.fragmentMain.spv"));
 
         let stages = [
             vk::PipelineShaderStageCreateInfo::default()

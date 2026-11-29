@@ -3,7 +3,7 @@
 use ash::vk;
 use glam::Vec2;
 
-use crate::device_context::DeviceContext;
+use crate::{device_context::DeviceContext, shader::shader};
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -88,10 +88,8 @@ impl Resources {
                 .unwrap()
         };
 
-        let vert_module =
-            device_context.compile_shader_module(include_bytes!("../built_shaders/debug_vert.spv"));
-        let frag_module =
-            device_context.compile_shader_module(include_bytes!("../built_shaders/debug_frag.spv"));
+        let vert_module = device_context.create_shader_module(shader!("debug.vertexMain.spv"));
+        let frag_module = device_context.create_shader_module(shader!("debug.fragmentMain.spv"));
 
         let stages = [
             vk::PipelineShaderStageCreateInfo::default()
