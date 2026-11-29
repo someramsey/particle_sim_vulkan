@@ -108,13 +108,13 @@ pub struct EguiFrame {
 
 pub struct Gui {
     context: egui::Context,
-    state: egui_winit::State,
+    egui_state: egui_winit::State,
 }
 
 impl Gui {
     pub fn create(window: &Window) -> Self {
         let context = egui::Context::default();
-        let state: egui_winit::State = egui_winit::State::new(
+        let egui_state: egui_winit::State = egui_winit::State::new(
             context.clone(),
             context.viewport_id(),
             window,
@@ -123,15 +123,18 @@ impl Gui {
             None,
         );
 
-        Self { context, state }
+        Self {
+            context,
+            egui_state,
+        }
     }
 
     pub fn run_frame(&mut self, window: &Window) -> EguiFrame {
-        let gui_input = self.state.take_egui_input(window);
+        let gui_input = self.egui_state.take_egui_input(window);
 
         let output = self.draw(gui_input);
 
-        self.state
+        self.egui_state
             .handle_platform_output(window, output.platform_output);
 
         let primitives = self
@@ -146,7 +149,7 @@ impl Gui {
     }
 
     pub fn handle_event(&mut self, window: &Window, event: &WindowEvent) -> EventResponse {
-        self.state.on_window_event(window, event)
+        self.egui_state.on_window_event(window, event)
     }
 
     fn draw(&self, input: egui::RawInput) -> egui::FullOutput {

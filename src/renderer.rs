@@ -433,9 +433,9 @@ impl Renderer {
         let half_size = self.swapchain.extent_as_vec2() * 0.5;
         let ndc = screen_position / half_size - 1.0;
 
-        let world_scale = Vec2::new(self.swapchain.aspect_ratio(), 1.0);
+        let aspect_ratio = Vec2::new(self.swapchain.aspect_ratio(), 1.0);
 
-        self.camera_position + (ndc * world_scale) / self.camera_zoom
+        self.camera_position + (ndc * aspect_ratio) / self.camera_zoom
     }
 
     pub fn destroy(self, device: &ash::Device) {

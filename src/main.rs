@@ -87,21 +87,21 @@ impl ApplicationHandler for App {
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {}
 
     fn about_to_wait(&mut self, _: &ActiveEventLoop) {
-        let Some(state) = &mut self.state else {
+        let Some(app_state) = &mut self.state else {
             return;
         };
 
-        let egui_frame = state.gui.run_frame(&state.window);
+        let egui_frame = app_state.gui.run_frame(&app_state.window);
 
-        state.simulation.step(egui_frame);
+        app_state.simulation.step(egui_frame);
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        let Some(state) = &mut self.state else {
+        let Some(app_state) = &mut self.state else {
             return;
         };
 
-        let egui_response = state.gui.handle_event(&state.window, &event);
+        let egui_response = app_state.gui.handle_event(&app_state.window, &event);
         let egui_consumed = egui_response.consumed;
 
         match event {
@@ -109,32 +109,26 @@ impl ApplicationHandler for App {
 
             WindowEvent::MouseWheel { delta, .. } => {
                 if !egui_consumed {
-                    let renderer = &mut state.simulation.renderer;
-                    let before = renderer.screen_to_world(state.mouse_position);
-
-                    renderer.camera_zoom *= match delta {
+                    let delta = match delta {
                         winit::event::MouseScrollDelta::LineDelta(_, y) => 1.0 + y * 0.1,
                         winit::event::MouseScrollDelta::PixelDelta(pos) => {
                             1.0 + (pos.y as f32) * 0.001
                         }
                     };
 
-                    let after = renderer.screen_to_world(state.mouse_position);
-                    renderer.camera_position += before - after;
+                    app_state.simulation.zoom(app_state.mouse_position, delta);
                 }
             }
 
             WindowEvent::CursorMoved { position, .. } => {
+                let old_mouse_position = app_state.mouse_position;
                 let new_mouse_position = Vec2::new(position.x as f32, position.y as f32);
 
-                if state.panning {
-                    let renderer = &mut state.simulation.renderer;
-                    let before = renderer.screen_to_world(state.mouse_position);
-                    let after = renderer.screen_to_world(new_mouse_position);
-                    renderer.camera_position += before - after;
+                if app_state.panning {
+                    app_state.simulation.pan(old_mouse_position, new_mouse_position);
                 }
 
-                state.mouse_position = new_mouse_position;
+                app_state.mouse_position = new_mouse_position;
             }
 
             WindowEvent::MouseInput {
@@ -142,8 +136,8 @@ impl ApplicationHandler for App {
                 button: winit::event::MouseButton::Left,
                 ..
             } => match element_state {
-                winit::event::ElementState::Pressed => state.panning = !egui_consumed,
-                winit::event::ElementState::Released => state.panning = false,
+                winit::event::ElementState::Pressed => app_state.panning = !egui_consumed,
+                winit::event::ElementState::Released => app_state.panning = false,
             },
 
             _ => {}
