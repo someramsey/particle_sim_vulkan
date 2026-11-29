@@ -1,9 +1,4 @@
-macro_rules! shader {
-    ($name:literal) => {
-        include_bytes!(concat!(env!("OUT_DIR"), "/", $name))
-    };
-}
-
+mod shader;
 mod buffer_manager;
 mod debug_renderer;
 mod device_context;

@@ -220,7 +220,7 @@ impl DeviceContext {
         }
     }
 
-    pub fn compile_shader_module(&self, bytes: &[u8]) -> vk::ShaderModule {
+    pub fn create_shader_module(&self, bytes: &[u8]) -> vk::ShaderModule {
         let code = ash::util::read_spv(&mut Cursor::new(bytes)).unwrap();
         let info = vk::ShaderModuleCreateInfo::default().code(&code);
 

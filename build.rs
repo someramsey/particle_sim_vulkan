@@ -1,12 +1,38 @@
 use build_rs::{input, output};
-use shader_slang::{self, Blob, Downcast};
-use std::ffi::CString;
+use shader_slang::{self, Blob, Downcast, EntryPoint, Module, Session};
+use std::{ffi::CString, path::Path};
+
+const SHADERS_SRC: &str = "src/shader";
 
 fn main() {
-    output::rerun_if_changed("src/shader");
+    output::rerun_if_changed(SHADERS_SRC);
 
-    let out_dir = input::out_dir();
+    let out_dir = input::out_dir().join("spvs");
 
+    std::fs::create_dir_all(&out_dir).expect("Failed to create out directory");
+
+    let session = create_slangc_session();
+
+    for module_path in shader_modules(Path::new(SHADERS_SRC), None) {
+        let dotted_name = module_path.replace('/', ".");
+
+        let module = session
+            .load_module(&format!("{module_path}.slang"))
+            .expect("Failed to load module");
+
+        for entry_point in module.entry_points() {
+            let entry_name = entry_point.function_reflection().name();
+            let file_name = format!("{dotted_name}.{entry_name}.spv");
+
+            let bytecode = compile(&session, &module, &entry_point);
+
+            std::fs::write(out_dir.join(file_name), bytecode.as_slice())
+                .expect("Failed to write shader");
+        }
+    }
+}
+
+fn create_slangc_session() -> Session {
     let global_session = shader_slang::GlobalSession::new().unwrap();
 
     let targets = [shader_slang::TargetDesc::default()
@@ -16,7 +42,7 @@ fn main() {
     let options = shader_slang::CompilerOptions::default()
         .optimization(shader_slang::OptimizationLevel::High);
 
-    let search_path = CString::new("src/shader").unwrap();
+    let search_path = CString::new(SHADERS_SRC).unwrap();
     let search_paths = [search_path.as_ptr()];
 
     let session_desc = shader_slang::SessionDesc::default()
@@ -24,31 +50,32 @@ fn main() {
         .search_paths(&search_paths)
         .options(&options);
 
-    let session = global_session
+    global_session
         .create_session(&session_desc)
-        .expect("Failed to create slang session");
-
-    let build = |module: &str, entry_point: &str, filename: &str| {
-        let bytecode = compile_shader_module(&session, module, entry_point);
-
-        std::fs::write(out_dir.join(filename), bytecode.as_slice())
-            .expect("Failed to write into file")
-    };
-
-    build("graphics", "vertexMain", "vert.spv");
-    build("graphics", "fragmentMain", "frag.spv");
-    build("compute", "main", "comp.spv");
-    build("debug", "vertexMain", "debug_vert.spv");
-    build("debug", "fragmentMain", "debug_frag.spv");
+        .expect("Failed to create slang session")
 }
 
-fn compile_shader_module(session: &shader_slang::Session, module: &str, entry_point: &str) -> Blob {
-    let module = session.load_module(module).expect("Failed to load module");
+fn shader_modules(directory: &Path, prefix: Option<&str>) -> Vec<String> {
+    std::fs::read_dir(directory)
+        .expect("Failed to read shader directory")
+        .filter_map(Result::ok)
+        .flat_map(|entry| {
+            let prefix = prefix.unwrap_or("");
+            let name = entry.file_name().to_string_lossy().into_owned();
 
-    let entry_point = module
-        .find_entry_point_by_name(entry_point)
-        .expect("Failed to find entry point");
+            if entry.path().is_dir() {
+                shader_modules(&entry.path(), Some(&format!("{prefix}{name}/")))
+            } else {
+                name.strip_suffix(".slang")
+                    .map(|stem| format!("{prefix}{stem}"))
+                    .into_iter()
+                    .collect()
+            }
+        })
+        .collect()
+}
 
+fn compile(session: &Session, module: &Module, entry_point: &EntryPoint) -> Blob {
     let program = session
         .create_composite_component_type(&[
             module.downcast().clone(),
@@ -56,11 +83,9 @@ fn compile_shader_module(session: &shader_slang::Session, module: &str, entry_po
         ])
         .expect("Failed to assemble program");
 
-    let linked_program = program.link().expect("Failed to link program");
-
-    let bytecode = linked_program
+    program
+        .link()
+        .expect("Failed to link program")
         .entry_point_code(0, 0)
-        .expect("Failed to cast into bytecode");
-
-    bytecode
+        .expect("Failed to cast into bytecode")
 }

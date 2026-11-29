@@ -1,9 +1,7 @@
 use ash::vk;
 
 use crate::{
-    device_context::DeviceContext,
-    storage::{CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, Storage, TOTAL_CAPACITY},
-    time_recorder::{TimeRecorder, TimestampTicket},
+    device_context::DeviceContext, shader::{self, shader}, storage::{CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, Storage, TOTAL_CAPACITY}, time_recorder::{TimeRecorder, TimestampTicket},
 };
 
 const SIM_DELTATIME: f32 = 1.0 / 60.0;
@@ -112,7 +110,7 @@ impl Processor {
         };
 
         let module =
-            device_context.compile_shader_module(shader!("comp.spv"));
+            device_context.create_shader_module(shader!("compute.main.spv"));
 
         let stage = vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::COMPUTE)
