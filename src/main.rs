@@ -1,3 +1,9 @@
+macro_rules! shader {
+    ($name:literal) => {
+        include_bytes!(concat!(env!("OUT_DIR"), "/", $name))
+    };
+}
+
 mod buffer_manager;
 mod debug_renderer;
 mod device_context;
@@ -22,6 +28,7 @@ use winit::{
 };
 
 use crate::{gui::Gui, simulation::Simulation};
+
 
 struct State {
     simulation: Simulation,
@@ -125,7 +132,9 @@ impl ApplicationHandler for App {
                 let new_mouse_position = Vec2::new(position.x as f32, position.y as f32);
 
                 if app_state.panning {
-                    app_state.simulation.pan(old_mouse_position, new_mouse_position);
+                    app_state
+                        .simulation
+                        .pan(old_mouse_position, new_mouse_position);
                 }
 
                 app_state.mouse_position = new_mouse_position;

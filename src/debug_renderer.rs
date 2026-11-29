@@ -88,10 +88,8 @@ impl Resources {
                 .unwrap()
         };
 
-        let vert_module =
-            device_context.compile_shader_module(include_bytes!("../built_shaders/debug_vert.spv"));
-        let frag_module =
-            device_context.compile_shader_module(include_bytes!("../built_shaders/debug_frag.spv"));
+        let vert_module = device_context.compile_shader_module(shader!("debug_vert.spv"));
+        let frag_module = device_context.compile_shader_module(shader!("debug_frag.spv"));
 
         let stages = [
             vk::PipelineShaderStageCreateInfo::default()

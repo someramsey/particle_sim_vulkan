@@ -118,10 +118,8 @@ impl Renderer {
                 .unwrap()
         };
 
-        let vert_module =
-            device_context.compile_shader_module(include_bytes!("../built_shaders/vert.spv"));
-        let frag_module =
-            device_context.compile_shader_module(include_bytes!("../built_shaders/frag.spv"));
+        let vert_module = device_context.compile_shader_module(shader!("vert.spv"));
+        let frag_module = device_context.compile_shader_module(shader!("frag.spv"));
 
         let stages = [
             vk::PipelineShaderStageCreateInfo::default()

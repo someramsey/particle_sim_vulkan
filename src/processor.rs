@@ -112,7 +112,7 @@ impl Processor {
         };
 
         let module =
-            device_context.compile_shader_module(include_bytes!("../built_shaders/comp.spv"));
+            device_context.compile_shader_module(shader!("comp.spv"));
 
         let stage = vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::COMPUTE)

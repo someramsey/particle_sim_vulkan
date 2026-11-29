@@ -15,3 +15,8 @@ glam = { version = "0.34.3", features = ["bytemuck"] }
 rand = "0.10.3"
 winit = "0.30.13"
 vk-mem = "0.5.0"
+
+[build-dependencies]
+shader-slang = "0.1.0"
+build-rs = "0.3.3"
+quote = "1.0.47"
