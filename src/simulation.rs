@@ -3,7 +3,7 @@ use std::{os::raw::c_char, sync::Arc};
 use winit::raw_window_handle;
 
 use crate::{
-    EguiFrame, buffer_manager::BufferManager, compute_worker::ComputeWorker,
+    gui::EguiFrame, buffer_manager::BufferManager, compute_worker::ComputeWorker,
     device_context::DeviceContext, renderer::Renderer, storage::Storage,
 };
 

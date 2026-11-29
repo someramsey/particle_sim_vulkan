@@ -1,12 +1,5 @@
-use anyhow::Result;
 use glam::Vec2;
-use std::{
-    io::Cursor,
-    mem::offset_of,
-    println,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::sync::Arc;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -16,29 +9,24 @@ use winit::{
     window::{Window, WindowButtons, WindowId},
 };
 
-use crate::simulation::Simulation;
+use crate::{gui::Gui, simulation::Simulation};
 
 mod buffer_manager;
 mod compute_worker;
 mod debug_renderer;
 mod device_context;
 mod frame_slot_carousel;
+mod gui;
 mod renderer;
 mod simulation;
 mod storage;
 mod swapchain_context;
 mod time_recorder;
 
-pub struct EguiFrame {
-    pub textures_delta: egui::TexturesDelta,
-    pub primitives: Vec<egui::ClippedPrimitive>,
-    pub pixels_per_point: f32,
-}
-
 struct State {
     simulation: Simulation,
     window: Arc<Window>,
-    egui_state: egui_winit::State,
+    gui: Gui,
     panning: bool,
     mouse_position: Vec2,
 }
@@ -85,20 +73,12 @@ impl ApplicationHandler for App {
             WINDOW_HEIGHT,
         );
 
-        let egui_context = egui::Context::default();
-        let egui_state = egui_winit::State::new(
-            egui_context.clone(),
-            egui_context.viewport_id(),
-            window.as_ref(),
-            Some(window.scale_factor() as f32),
-            None,
-            None,
-        );
+        let gui = Gui::create(window.as_ref());
 
         self.state = Some(State {
             simulation,
             window,
-            egui_state,
+            gui,
             mouse_position: Vec2::default(),
             panning: false,
         });
@@ -107,39 +87,13 @@ impl ApplicationHandler for App {
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {}
 
     fn about_to_wait(&mut self, _: &ActiveEventLoop) {
-        let Some(State {
-            simulation,
-            window,
-            egui_state,
-            ..
-        }) = &mut self.state
-        else {
+        let Some(state) = &mut self.state else {
             return;
         };
 
-        let egui_context = egui_state.egui_ctx().clone();
-        let input = egui_state.take_egui_input(window);
+        let egui_frame = state.gui.run_frame(&state.window);
 
-        let egui::FullOutput {
-            platform_output,
-            textures_delta,
-            shapes,
-            pixels_per_point,
-            ..
-        } = egui_context.run(input, |ctx| {
-            egui::Window::new("Debug").show(ctx, |ui| {
-                ui.label("test");
-            });
-        });
-
-        egui_state.handle_platform_output(window, platform_output);
-        let primitives = egui_context.tessellate(shapes, pixels_per_point);
-
-        simulation.step(EguiFrame {
-            textures_delta,
-            primitives,
-            pixels_per_point,
-        });
+        state.simulation.step(egui_frame);
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -147,7 +101,7 @@ impl ApplicationHandler for App {
             return;
         };
 
-        let egui_response = state.egui_state.on_window_event(&state.window, &event);
+        let egui_response = state.gui.handle_event(&state.window, &event);
         let egui_consumed = egui_response.consumed;
 
         match event {

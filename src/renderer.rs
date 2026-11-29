@@ -5,15 +5,10 @@ use glam::Vec2;
 use vk_mem::Allocator;
 
 use crate::{
-    EguiFrame, debug_renderer,
-    device_context::DeviceContext,
-    frame_slot_carousel::FrameSlotCarousel,
-    storage::{
+    device_context::DeviceContext, frame_slot_carousel::FrameSlotCarousel, gui::{EguiFrame, GuiRenderer}, storage::{
         CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, PARTICLE_VISUAL_SIZE, Storage, TOTAL_CAPACITY,
         WORLD_SIZE,
-    },
-    swapchain_context::SwapchainContext,
-    time_recorder::TimeRecorder,
+    }, swapchain_context::SwapchainContext, time_recorder::TimeRecorder,
 };
 
 pub const CLEAR_COLOR: [f32; 4] = [0.1, 0.1, 0.1, 1.0];
@@ -48,9 +43,7 @@ pub struct Renderer {
     frame_slot_carousel: FrameSlotCarousel,
     time_recorder: TimeRecorder,
 
-    egui_renderer: egui_ash_renderer::Renderer,
-    egui_command_pool: vk::CommandPool,
-    textures_to_free: VecDeque<Vec<egui::TextureId>>,
+    gui: GuiRenderer,
 
     pub camera_position: Vec2,
     pub camera_zoom: f32,
@@ -82,22 +75,7 @@ impl Renderer {
         let (pipeline, pipeline_layout) =
             Self::create_pipeline(device_context, swapchain.format, storage);
 
-        let egui_renderer = egui_ash_renderer::Renderer::with_vk_mem_allocator(
-            allocator,
-            device_context.logical_device.clone(),
-            egui_ash_renderer::DynamicRendering {
-                color_attachment_format: swapchain.format,
-                depth_attachment_format: None,
-            },
-            egui_ash_renderer::Options {
-                in_flight_frames: IN_FLIGHT_FRAME_COUNT,
-                ..Default::default()
-            },
-        )
-        .expect("Failed to create Egui Renderer");
-
-        let egui_command_pool =
-            device_context.create_command_pool(vk::CommandPoolCreateFlags::TRANSIENT);
+        let gui = GuiRenderer::create(device_context, allocator, swapchain.format);
 
         Renderer {
             surface_loader,
@@ -107,9 +85,7 @@ impl Renderer {
             pipeline_layout,
             time_recorder,
             frame_slot_carousel,
-            egui_renderer,
-            egui_command_pool,
-            textures_to_free: VecDeque::new(),
+            gui,
             camera_position: Vec2::default(),
             camera_zoom: 0.01,
         }
@@ -239,12 +215,6 @@ impl Renderer {
     ) {
         let current_frame_slot = self.frame_slot_carousel.get_next_slot();
 
-        let EguiFrame {
-            textures_delta: egui::TexturesDelta { set, free },
-            primitives,
-            pixels_per_point,
-        } = egui_frame;
-
         unsafe {
             device_context
                 .logical_device
@@ -259,17 +229,8 @@ impl Renderer {
                 .unwrap()
         };
 
-        self.egui_renderer
-            .set_textures(device_context.queue, self.egui_command_pool, &set)
-            .expect("Failed to set egui textures");
-
-        self.textures_to_free.push_back(free);
-        if self.textures_to_free.len() > IN_FLIGHT_FRAME_COUNT {
-            let old = self.textures_to_free.pop_front().unwrap();
-            self.egui_renderer
-                .free_textures(&old)
-                .expect("Failed to free egui textures");
-        }
+        self.gui
+            .sync_egui_textures(device_context, egui_frame.textures_delta);
 
         unsafe {
             let info = vk::CommandBufferBeginInfo::default()
@@ -388,27 +349,15 @@ impl Renderer {
             //     Vec2::splat(CELL_SIZE),
             // );
 
-            let egui_attachments = [vk::RenderingAttachmentInfo::default()
-                .image_view(swapchain_image_slot.image_view)
-                .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                .load_op(vk::AttachmentLoadOp::LOAD)
-                .store_op(vk::AttachmentStoreOp::STORE)];
-
-            let egui_rendering_info = vk::RenderingInfo::default()
-                .render_area(render_area)
-                .layer_count(1)
-                .color_attachments(&egui_attachments);
-
-            device.cmd_begin_rendering(current_frame_slot.command_buffer, &egui_rendering_info);
-            self.egui_renderer
-                .cmd_draw(
-                    current_frame_slot.command_buffer,
-                    self.swapchain.extent,
-                    pixels_per_point,
-                    &primitives,
-                )
-                .expect("Failed to record egui draw");
-            device.cmd_end_rendering(current_frame_slot.command_buffer);
+            self.gui.render(
+                device,
+                current_frame_slot.command_buffer,
+                swapchain_image_slot.image_view,
+                render_area,
+                self.swapchain.extent,
+                egui_frame.pixels_per_point,
+                egui_frame.primitives,
+            );
 
             Self::image_barrier(
                 &device_context.logical_device,
@@ -491,10 +440,11 @@ impl Renderer {
         self.time_recorder.destroy(device);
         self.swapchain.destroy(device);
         self.frame_slot_carousel.destroy(device);
+        self.gui.destroy(device);
 
         unsafe {
             self.surface_loader.destroy_surface(self.surface, None);
-            device.destroy_command_pool(self.egui_command_pool, None);
+
             device.destroy_pipeline(self.pipeline, None);
             device.destroy_pipeline_layout(self.pipeline_layout, None);
         }
