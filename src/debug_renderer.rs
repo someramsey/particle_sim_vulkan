@@ -5,8 +5,6 @@ use glam::Vec2;
 
 use crate::device_context::DeviceContext;
 
-const DEBUG_COLOR: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
-
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct PushConstants {
@@ -49,6 +47,7 @@ pub fn draw(
     camera_position: Vec2,
     camera_zoom: f32,
     aspect_ratio: f32,
+    color: [f32; 4],
     from: Vec2,
     to: Vec2,
 ) {
@@ -65,6 +64,7 @@ pub fn draw(
         camera_position,
         camera_zoom,
         aspect_ratio,
+        color,
         from,
         to,
     );
@@ -171,6 +171,7 @@ impl Resources {
         camera_position: Vec2,
         camera_zoom: f32,
         aspect_ratio: f32,
+        color: [f32; 4],
         from: Vec2,
         to: Vec2,
     ) {
@@ -191,7 +192,7 @@ impl Resources {
         };
 
         let push_constants = PushConstants {
-            color: DEBUG_COLOR,
+            color,
             points: [
                 world_to_ndc(Vec2::new(from.x, from.y)),
                 world_to_ndc(Vec2::new(to.x, from.y)),
