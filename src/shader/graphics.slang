@@ -14,11 +14,18 @@ struct PushConstants
 PushConstants params;
 
 [[vk::binding(0, 0)]]
-StructuredBuffer<Particle> inputParticles;
-[[vk::binding(1, 0)]]
-StructuredBuffer<uint> inputCounts;
+StructuredBuffer<Particle> particles;
 
-struct VSOut
+[[vk::binding(1, 0)]]
+StructuredBuffer<uint> cellPopulations;
+
+float2 worldToScreen(float2 worldPosition)
+{
+    float2 viewPosition = (worldPosition - params.cameraPosition) * params.cameraZoom;
+    return viewPosition / float2(params.aspectRatio, 1);
+}
+
+struct Varyings
 {
     float4 pos : SV_Position;
     float3 color : COLOR0;
@@ -26,12 +33,12 @@ struct VSOut
 };
 
 [shader("vertex")]
-VSOut vertexMain(uint vertexId: SV_VulkanVertexID, uint instanceId: SV_VulkanInstanceID)
+Varyings vertexMain(uint vertexId: SV_VulkanVertexID, uint instanceId: SV_VulkanInstanceID)
 {
     static const float2 corners[4] = { float2(-1, -1), float2(1, -1),
                                        float2(-1, 1), float2(1, 1) };
 
-    VSOut output;
+    Varyings output;
 
     output.color = float3(0.5, 0.3, 0.1);
     output.local = corners[vertexId];
@@ -39,27 +46,23 @@ VSOut vertexMain(uint vertexId: SV_VulkanVertexID, uint instanceId: SV_VulkanIns
     uint cellIndex = instanceId / params.cellCapacity;
     uint slotInCell = instanceId % params.cellCapacity;
 
-    if (slotInCell >= min(inputCounts[cellIndex], params.cellCapacity))
+    if (slotInCell >= min(cellPopulations[cellIndex], params.cellCapacity))
     {
         return output;
     }
 
-    Particle particle = inputParticles[instanceId];
+    Particle particle = particles[instanceId];
 
-    float2 worldPosition = particle.position;
-    float2 viewPosition = (worldPosition - params.cameraPosition) * params.cameraZoom;
-    float2 screenPosition = viewPosition / float2(params.aspectRatio, 1);
+    float2 corner_world_position = particles[instanceId].position + corners[vertexId] * params.particleRadius;
+    float2 corner_screen_position = worldToScreen(corner_world_position);
 
-    float2 worldOffset = corners[vertexId] * params.particleRadius;
-    float2 viewOffset = worldOffset * params.cameraZoom;
-    float2 screenOffset = viewOffset / float2(params.aspectRatio, 1);
+    output.pos = float4(corner_screen_position, 0.0, 1.0);
 
-    output.pos = float4(screenPosition + screenOffset, 0.0, 1.0);
     return output;
 }
 
 [shader("fragment")]
-float4 fragmentMain(VSOut i) : SV_Target
+float4 fragmentMain(Varyings i) : SV_Target
 {
     if (dot(i.local, i.local) > 1.0)
         discard;
