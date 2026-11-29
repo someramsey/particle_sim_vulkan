@@ -3,8 +3,8 @@ use std::{os::raw::c_char, sync::Arc};
 use winit::raw_window_handle;
 
 use crate::{
-    buffer_manager::BufferManager, compute_worker::ComputeWorker, device_context::DeviceContext,
-    renderer::Renderer, storage::Storage,
+    EguiFrame, buffer_manager::BufferManager, compute_worker::ComputeWorker,
+    device_context::DeviceContext, renderer::Renderer, storage::Storage,
 };
 
 pub struct Simulation {
@@ -102,7 +102,7 @@ impl Simulation {
         }
     }
 
-    pub fn step(&mut self) {
+    pub fn step(&mut self, egui_frame: EguiFrame) {
         self.compute_worker
             .step(&self.device_context, &self.storage);
 
@@ -110,6 +110,7 @@ impl Simulation {
             &self.device_context,
             self.storage
                 .descriptor_set_from_direction(self.compute_worker.direction.invert()),
+            egui_frame,
         );
     }
 
