@@ -106,9 +106,15 @@ pub struct EguiFrame {
     pub pixels_per_point: f32,
 }
 
+pub struct GuiData {
+    pub physics_ms: f64,
+    pub render_ms: f64,
+}
+
 pub struct Gui {
     context: egui::Context,
     egui_state: egui_winit::State,
+    pub data: GuiData,
 }
 
 impl Gui {
@@ -126,6 +132,7 @@ impl Gui {
         Self {
             context,
             egui_state,
+            data: GuiData { physics_ms: 0.0, render_ms: 0.0 },
         }
     }
 
@@ -155,7 +162,8 @@ impl Gui {
     fn draw(&self, input: egui::RawInput) -> egui::FullOutput {
         self.context.run(input, |ctx| {
             egui::Window::new("Debug").show(ctx, |ui| {
-                ui.label("test");
+                ui.label(format!("Physics time: {:.4}ms", self.data.physics_ms));
+                ui.label(format!("Render time: {:.4}ms", self.data.render_ms));
             });
         })
     }

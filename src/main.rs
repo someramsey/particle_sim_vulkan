@@ -24,7 +24,6 @@ use winit::{
 
 use crate::{gui::Gui, simulation::Simulation};
 
-
 struct State {
     simulation: Simulation,
     window: Arc<Window>,
@@ -95,7 +94,7 @@ impl ApplicationHandler for App {
 
         let egui_frame = app_state.gui.run_frame(&app_state.window);
 
-        app_state.simulation.step(egui_frame);
+        app_state.simulation.step(egui_frame, &mut app_state.gui.data);
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {

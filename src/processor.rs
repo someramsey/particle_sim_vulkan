@@ -1,7 +1,11 @@
 use ash::vk;
 
 use crate::{
-    device_context::DeviceContext, shader::{self, shader}, storage::{CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, Storage, TOTAL_CAPACITY}, time_recorder::{TimeRecorder, TimestampTicket},
+    device_context::DeviceContext,
+    gui::GuiData,
+    shader::shader,
+    storage::{CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, Storage, TOTAL_CAPACITY},
+    time_recorder::{TimeRecorder, TimestampTicket},
 };
 
 const SIM_DELTATIME: f32 = 1.0 / 60.0;
@@ -109,8 +113,7 @@ impl Processor {
                 .unwrap()
         };
 
-        let module =
-            device_context.create_shader_module(shader!("compute.main.spv"));
+        let module = device_context.create_shader_module(shader!("compute.main.spv"));
 
         let stage = vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::COMPUTE)
@@ -131,7 +134,12 @@ impl Processor {
     }
 
     //TODO: implement chunking
-    pub fn step(&mut self, device_context: &DeviceContext, storage: &Storage) {
+    pub fn step(
+        &mut self,
+        device_context: &DeviceContext,
+        storage: &Storage,
+        gui_data: &mut GuiData,
+    ) {
         let device = &device_context.logical_device;
 
         unsafe {
@@ -145,6 +153,13 @@ impl Processor {
 
         if self.step_in_flight {
             self.direction = self.direction.invert();
+        }
+
+        self.time_recorder
+            .record(device_context, self.timestamp_ticket);
+
+        if let Some(ms) = self.time_recorder.average() {
+            gui_data.physics_ms = ms;
         }
 
         let push_constants = ComputePushConstants {
@@ -165,7 +180,7 @@ impl Processor {
                 .begin_command_buffer(self.command_buffer, &info)
                 .unwrap();
 
-            self.time_recorder.begin_timing(
+            self.time_recorder.mark_begin_time(
                 device_context,
                 self.command_buffer,
                 self.timestamp_ticket,
@@ -244,7 +259,7 @@ impl Processor {
                 1,
             );
 
-            self.time_recorder.end_timing(
+            self.time_recorder.mark_end_time(
                 device_context,
                 self.command_buffer,
                 self.timestamp_ticket,

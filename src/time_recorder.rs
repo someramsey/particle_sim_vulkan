@@ -125,7 +125,7 @@ impl TimeRecorder {
         }
     }
 
-    pub fn begin_timing(
+    pub fn mark_begin_time(
         &mut self,
         device_context: &DeviceContext,
         command_buffer: vk::CommandBuffer,
@@ -134,8 +134,6 @@ impl TimeRecorder {
         let Self(Some(state)) = self else {
             return;
         };
-
-        state.record(&device_context.logical_device, ticket.pool_slot);
 
         unsafe {
             device_context.logical_device.cmd_reset_query_pool(
@@ -153,7 +151,7 @@ impl TimeRecorder {
         }
     }
 
-    pub fn end_timing(
+    pub fn mark_end_time(
         &self,
         device_context: &DeviceContext,
         command_buffer: vk::CommandBuffer,
@@ -172,9 +170,21 @@ impl TimeRecorder {
             );
         }
     }
-    
+
+    pub fn record(&mut self, device_context: &DeviceContext, ticket: TimestampTicket) {
+        let Self(Some(state)) = self else {
+            return;
+        };
+
+        state.record(&device_context.logical_device, ticket.pool_slot);
+    }
+
     pub fn average(&self) -> Option<f64> {
-        self.0.as_ref()?.history.average()
+        if let Self(Some(state)) = self {
+            state.history.average()
+        } else {
+            None
+        }
     }
 
     pub fn destroy(self, device: &ash::Device) {

@@ -7,8 +7,8 @@ use vk_mem::Allocator;
 use crate::{
     device_context::DeviceContext,
     frame_slot_carousel::FrameSlotCarousel,
-    gui::{EguiFrame, GuiRenderer},
-    shader::{shader},
+    gui::{EguiFrame, GuiData, GuiRenderer},
+    shader::shader,
     storage::{CELL_CAPACITY, PARTICLE_VISUAL_SIZE, Storage, TOTAL_CAPACITY, WORLD_SIZE},
     swapchain_context::SwapchainContext,
     time_recorder::TimeRecorder,
@@ -213,6 +213,7 @@ impl Renderer {
         device_context: &DeviceContext,
         particle_set: vk::DescriptorSet,
         egui_frame: EguiFrame,
+        gui_data: &mut GuiData,
     ) {
         let current_frame_slot = self.frame_slot_carousel.get_next_slot();
 
@@ -232,6 +233,13 @@ impl Renderer {
 
         self.gui
             .sync_egui_textures(device_context, egui_frame.textures_delta);
+
+        self.time_recorder
+            .record(device_context, current_frame_slot.timestamp_ticket);
+
+        if let Some(ms) = self.time_recorder.average() {
+            gui_data.render_ms = ms;
+        }
 
         unsafe {
             let info = vk::CommandBufferBeginInfo::default()
@@ -326,7 +334,7 @@ impl Renderer {
                 push_constants_bytes,
             );
 
-            self.time_recorder.begin_timing(
+            self.time_recorder.mark_begin_time(
                 device_context,
                 current_frame_slot.command_buffer,
                 current_frame_slot.timestamp_ticket,
@@ -379,7 +387,7 @@ impl Renderer {
             );
         }
 
-        self.time_recorder.end_timing(
+        self.time_recorder.mark_end_time(
             device_context,
             current_frame_slot.command_buffer,
             current_frame_slot.timestamp_ticket,
