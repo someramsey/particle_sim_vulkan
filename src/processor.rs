@@ -2,7 +2,6 @@ use ash::vk;
 
 use crate::{
     device_context::DeviceContext,
-    gui::GuiData,
     shader::shader,
     storage::{CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, Storage, TOTAL_CAPACITY},
     time_recorder::{TimeRecorder, TimestampTicket},
@@ -47,7 +46,7 @@ pub struct Processor {
 
     step_in_flight: bool,
 
-    time_recorder: TimeRecorder,
+    pub time_recorder: TimeRecorder,
     timestamp_ticket: TimestampTicket,
 
     pub direction: Direction,
@@ -134,12 +133,7 @@ impl Processor {
     }
 
     //TODO: implement chunking
-    pub fn step(
-        &mut self,
-        device_context: &DeviceContext,
-        storage: &Storage,
-        gui_data: &mut GuiData,
-    ) {
+    pub fn step(&mut self, device_context: &DeviceContext, storage: &Storage) {
         let device = &device_context.logical_device;
 
         unsafe {
@@ -157,10 +151,6 @@ impl Processor {
 
         self.time_recorder
             .record(device_context, self.timestamp_ticket);
-
-        if let Some(ms) = self.time_recorder.average() {
-            gui_data.physics_ms = ms;
-        }
 
         let push_constants = ComputePushConstants {
             deltatime: SIM_DELTATIME,

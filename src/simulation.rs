@@ -1,15 +1,11 @@
 use ash::{khr, vk};
 use glam::Vec2;
 use std::{os::raw::c_char, sync::Arc};
-use winit::raw_window_handle;
+use winit::{raw_window_handle};
 
 use crate::{
-    buffer_manager::BufferManager,
-    device_context::DeviceContext,
-    gui::{EguiFrame, GuiData},
-    processor::Processor,
-    renderer::Renderer,
-    storage::Storage,
+    buffer_manager::BufferManager, device_context::DeviceContext, gui::EguiFrame,
+    processor::Processor, renderer::Renderer, storage::Storage,
 };
 
 pub struct Simulation {
@@ -107,16 +103,21 @@ impl Simulation {
         }
     }
 
-    pub fn step(&mut self, egui_frame: EguiFrame, gui_data: &mut GuiData) {
-        self.processor
-            .step(&self.device_context, &self.storage, gui_data);
+    pub fn stats(&mut self) -> (Option<f64>, Option<f64>) {
+        let compute_ms = self.processor.time_recorder.average();
+        let render_ms = self.renderer.time_recorder.average();
+
+        (compute_ms, render_ms)
+    }
+
+    pub fn step(&mut self, egui_frame: EguiFrame) {
+        self.processor.step(&self.device_context, &self.storage);
 
         self.renderer.step(
             &self.device_context,
             self.storage
                 .descriptor_set_from_direction(self.processor.direction.invert()),
             egui_frame,
-            gui_data,
         );
     }
 

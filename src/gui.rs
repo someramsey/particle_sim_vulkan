@@ -1,18 +1,20 @@
-use std::{collections::VecDeque, sync::Arc};
+use std::{collections::VecDeque, rc::Rc, sync::Arc};
 
 use ash::vk;
 use egui_winit::EventResponse;
 use winit::{event::WindowEvent, window::Window};
 
-use crate::{device_context::DeviceContext, renderer::IN_FLIGHT_FRAME_COUNT};
+use crate::{
+    device_context::DeviceContext, renderer::IN_FLIGHT_FRAME_COUNT, simulation::Simulation,
+};
 
-pub struct GuiRenderer {
+pub struct EguiRenderer {
     egui_renderer: egui_ash_renderer::Renderer,
     egui_command_pool: vk::CommandPool,
     textures_to_free: VecDeque<Vec<egui::TextureId>>,
 }
 
-impl GuiRenderer {
+impl EguiRenderer {
     pub fn create(
         device_context: &DeviceContext,
         allocator: Arc<vk_mem::Allocator>,
@@ -106,43 +108,38 @@ pub struct EguiFrame {
     pub pixels_per_point: f32,
 }
 
-pub struct GuiData {
-    pub physics_ms: f64,
-    pub render_ms: f64,
-}
-
 pub struct Gui {
+    window: Rc<Window>,
     context: egui::Context,
     egui_state: egui_winit::State,
-    pub data: GuiData,
 }
 
 impl Gui {
-    pub fn create(window: &Window) -> Self {
+    pub fn create(window: Rc<Window>) -> Self {
         let context = egui::Context::default();
         let egui_state: egui_winit::State = egui_winit::State::new(
             context.clone(),
             context.viewport_id(),
-            window,
+            &window,
             Some(window.scale_factor() as f32),
             None,
             None,
         );
 
         Self {
+            window,
             context,
             egui_state,
-            data: GuiData { physics_ms: 0.0, render_ms: 0.0 },
         }
     }
 
-    pub fn run_frame(&mut self, window: &Window) -> EguiFrame {
-        let gui_input = self.egui_state.take_egui_input(window);
+    pub fn step(&mut self, simulation: &mut Simulation) -> EguiFrame {
+        let input = self.egui_state.take_egui_input(&self.window);
 
-        let output = self.draw(gui_input);
+        let output = self.context.run(input, |ctx| self.build(ctx, simulation));
 
         self.egui_state
-            .handle_platform_output(window, output.platform_output);
+            .handle_platform_output(&self.window, output.platform_output);
 
         let primitives = self
             .context
@@ -155,16 +152,23 @@ impl Gui {
         }
     }
 
-    pub fn handle_event(&mut self, window: &Window, event: &WindowEvent) -> EventResponse {
-        self.egui_state.on_window_event(window, event)
+    pub fn handle_event(&mut self, event: &WindowEvent) -> EventResponse {
+        self.egui_state.on_window_event(&self.window, event)
     }
 
-    fn draw(&self, input: egui::RawInput) -> egui::FullOutput {
-        self.context.run(input, |ctx| {
-            egui::Window::new("Debug").show(ctx, |ui| {
-                ui.label(format!("Physics time: {:.4}ms", self.data.physics_ms));
-                ui.label(format!("Render time: {:.4}ms", self.data.render_ms));
-            });
-        })
+    fn build(&self, ctx: &egui::Context, simulation: &mut Simulation) {
+        egui::Window::new("Debug").show(ctx, |ui| {
+            let (physics_ms, render_ms) = simulation.stats();
+
+            let format_time = |label: &str, ms: Option<f64>| {
+                ms.map_or_else(
+                    || format!("{label}: Unavailable"),
+                    |ms| format!("{label}: {ms:.4}ms"),
+                )
+            };
+
+            ui.label(format_time("Physics time", physics_ms));
+            ui.label(format_time("Render time", render_ms));
+        });
     }
 }

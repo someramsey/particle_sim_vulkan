@@ -7,7 +7,7 @@ use vk_mem::Allocator;
 use crate::{
     device_context::DeviceContext,
     frame_slot_carousel::FrameSlotCarousel,
-    gui::{EguiFrame, GuiData, GuiRenderer},
+    gui::{EguiFrame, EguiRenderer},
     shader::shader,
     storage::{CELL_CAPACITY, PARTICLE_VISUAL_SIZE, Storage, TOTAL_CAPACITY, WORLD_SIZE},
     swapchain_context::SwapchainContext,
@@ -44,9 +44,9 @@ pub struct Renderer {
     pipeline: vk::Pipeline,
     pipeline_layout: vk::PipelineLayout,
     frame_slot_carousel: FrameSlotCarousel,
-    time_recorder: TimeRecorder,
+    pub time_recorder: TimeRecorder,
 
-    gui: GuiRenderer,
+    gui: EguiRenderer,
 
     pub camera_position: Vec2,
     pub camera_zoom: f32,
@@ -78,7 +78,7 @@ impl Renderer {
         let (pipeline, pipeline_layout) =
             Self::create_pipeline(device_context, swapchain.format, storage);
 
-        let gui = GuiRenderer::create(device_context, allocator, swapchain.format);
+        let gui = EguiRenderer::create(device_context, allocator, swapchain.format);
 
         Renderer {
             surface_loader,
@@ -213,7 +213,6 @@ impl Renderer {
         device_context: &DeviceContext,
         particle_set: vk::DescriptorSet,
         egui_frame: EguiFrame,
-        gui_data: &mut GuiData,
     ) {
         let current_frame_slot = self.frame_slot_carousel.get_next_slot();
 
@@ -236,10 +235,6 @@ impl Renderer {
 
         self.time_recorder
             .record(device_context, current_frame_slot.timestamp_ticket);
-
-        if let Some(ms) = self.time_recorder.average() {
-            gui_data.render_ms = ms;
-        }
 
         unsafe {
             let info = vk::CommandBufferBeginInfo::default()

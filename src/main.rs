@@ -1,4 +1,3 @@
-mod shader;
 mod buffer_manager;
 mod debug_renderer;
 mod device_context;
@@ -6,13 +5,14 @@ mod frame_slot_carousel;
 mod gui;
 mod processor;
 mod renderer;
+mod shader;
 mod simulation;
 mod storage;
 mod swapchain_context;
 mod time_recorder;
 
 use glam::Vec2;
-use std::sync::Arc;
+use std::rc::Rc;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -26,8 +26,9 @@ use crate::{gui::Gui, simulation::Simulation};
 
 struct State {
     simulation: Simulation,
-    window: Arc<Window>,
     gui: Gui,
+    _window: Rc<Window>,
+
     panning: bool,
     mouse_position: Vec2,
 }
@@ -52,7 +53,6 @@ impl App {
         }
     }
 }
-
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         let attrs = Window::default_attributes()
@@ -61,7 +61,7 @@ impl ApplicationHandler for App {
             .with_resizable(false)
             .with_enabled_buttons(WindowButtons::CLOSE);
 
-        let window = Arc::new(
+        let window = Rc::new(
             event_loop
                 .create_window(attrs)
                 .expect("Failed to create window"),
@@ -74,27 +74,24 @@ impl ApplicationHandler for App {
             WINDOW_HEIGHT,
         );
 
-        let gui = Gui::create(window.as_ref());
+        let gui = Gui::create(window.clone());
 
         self.state = Some(State {
             simulation,
-            window,
             gui,
+            _window: window,
             mouse_position: Vec2::default(),
             panning: false,
         });
     }
-
-    fn suspended(&mut self, event_loop: &ActiveEventLoop) {}
 
     fn about_to_wait(&mut self, _: &ActiveEventLoop) {
         let Some(app_state) = &mut self.state else {
             return;
         };
 
-        let egui_frame = app_state.gui.run_frame(&app_state.window);
-
-        app_state.simulation.step(egui_frame, &mut app_state.gui.data);
+        let egui_frame = app_state.gui.step(&mut app_state.simulation);
+        app_state.simulation.step(egui_frame);
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -102,7 +99,7 @@ impl ApplicationHandler for App {
             return;
         };
 
-        let egui_response = app_state.gui.handle_event(&app_state.window, &event);
+        let egui_response = app_state.gui.handle_event(&event);
         let egui_consumed = egui_response.consumed;
 
         match event {
