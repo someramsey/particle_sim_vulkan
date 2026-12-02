@@ -1,7 +1,7 @@
 use ash::{khr, vk};
 use glam::Vec2;
 use std::{os::raw::c_char, sync::Arc};
-use winit::{raw_window_handle};
+use winit::raw_window_handle;
 
 use crate::{
     buffer_manager::BufferManager, device_context::DeviceContext, gui::EguiFrame,
@@ -124,18 +124,18 @@ impl Simulation {
     pub fn zoom(&mut self, mouse_position: Vec2, delta: f32) {
         let before = self.renderer.screen_to_world(mouse_position);
 
-        self.renderer.camera_zoom *= delta;
+        self.renderer.camera.zoom *= delta;
 
         let after = self.renderer.screen_to_world(mouse_position);
 
-        self.renderer.camera_position += before - after;
+        self.renderer.camera.position += before - after;
     }
 
     pub fn pan(&mut self, old_mouse_position: Vec2, new_mouse_position: Vec2) {
         let before = self.renderer.screen_to_world(old_mouse_position);
         let after = self.renderer.screen_to_world(new_mouse_position);
 
-        self.renderer.camera_position += before - after;
+        self.renderer.camera.position += before - after;
     }
 
     pub fn destroy(mut self) {

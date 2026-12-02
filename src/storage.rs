@@ -1,36 +1,34 @@
 use ash::vk;
+use bytemuck::{Pod, Zeroable};
 
 use crate::{
     buffer_manager::{Buffer, BufferManager},
-    processor::Direction,
     device_context::DeviceContext,
+    processor::Direction,
 };
 
 pub const PARTICLE_VISUAL_SIZE: f32 = 1.0;
+pub const INTERACTION_RADIUS: f32 = 12.0;
 pub const CELL_SIZE: f32 = 32.0;
 pub const CELL_CAPACITY: u32 = 128;
-pub const GRID_LENGTH: u32 = 200;
+pub const GRID_LENGTH: u32 = 20;
 pub const WORLD_SIZE: f32 = GRID_LENGTH as f32 * CELL_SIZE;
 pub const TOTAL_CELL_COUNT: u32 = GRID_LENGTH * GRID_LENGTH;
 pub const TOTAL_CAPACITY: u32 = TOTAL_CELL_COUNT * CELL_CAPACITY;
 
+const INITIAL_FILL: u32 = CELL_CAPACITY / 4 * 2;
+
+const TOTAL_PARTICLES: u32 = TOTAL_CELL_COUNT * INITIAL_FILL;
+
 #[repr(C)]
-#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Copy, Clone, Pod, Zeroable)]
 struct Particle {
     position: [f32; 2],
     velocity: [f32; 2],
 }
 
-const INITIAL_FILL: u32 = CELL_CAPACITY / 4 * 3;
-
 fn populate_cells() -> (Vec<Particle>, Vec<u32>) {
-    let mut particles = vec![
-        Particle {
-            position: [0.0, 0.0],
-            velocity: [0.0, 0.0],
-        };
-        TOTAL_CAPACITY as usize
-    ];
+    let mut particles = vec![Particle::zeroed(); TOTAL_CAPACITY as usize];
     let counts = vec![INITIAL_FILL; TOTAL_CELL_COUNT as usize];
 
     for cell_y in 0..GRID_LENGTH {

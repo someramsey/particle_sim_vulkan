@@ -37,7 +37,7 @@ fn create_slangc_session() -> Session {
 
     let targets = [shader_slang::TargetDesc::default()
         .format(shader_slang::CompileTarget::Spirv)
-        .profile(global_session.find_profile("glsl_450"))];
+        .profile(global_session.find_profile("spirv_1_5"))];
 
     let options = shader_slang::CompilerOptions::default()
         .optimization(shader_slang::OptimizationLevel::High);

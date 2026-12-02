@@ -1,13 +1,11 @@
-import common;
+import particle;
 
 struct PushConstants
 {
-    float aspectRatio;
-    float worldSize;
     uint cellCapacity;
     float particleRadius;
     float2 cameraPosition;
-    float cameraZoom;
+    float2 worldToClipScale;
 };
 
 [[vk::push_constant]]
@@ -21,8 +19,7 @@ StructuredBuffer<uint> cellPopulations;
 
 float2 worldToScreen(float2 worldPosition)
 {
-    float2 viewPosition = (worldPosition - params.cameraPosition) * params.cameraZoom;
-    return viewPosition / float2(params.aspectRatio, 1);
+    return (worldPosition - params.cameraPosition) * params.worldToClipScale;
 }
 
 struct Varyings

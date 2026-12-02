@@ -5,11 +5,14 @@ use glam::Vec2;
 use vk_mem::Allocator;
 
 use crate::{
+    debug_renderer,
     device_context::DeviceContext,
     frame_slot_carousel::FrameSlotCarousel,
     gui::{EguiFrame, EguiRenderer},
     shader::shader,
-    storage::{CELL_CAPACITY, PARTICLE_VISUAL_SIZE, Storage, TOTAL_CAPACITY, WORLD_SIZE},
+    storage::{
+        CELL_CAPACITY, CELL_SIZE, PARTICLE_VISUAL_SIZE, Storage, TOTAL_CAPACITY, WORLD_SIZE,
+    },
     swapchain_context::SwapchainContext,
     time_recorder::TimeRecorder,
 };
@@ -28,12 +31,29 @@ pub const COLOR_RANGE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct GraphicsPushConstants {
-    aspect_ratio: f32,
-    world_size: f32,
     cell_capacity: u32,
+
     particle_radius: f32,
     camera_position: Vec2,
-    camera_zoom: f32,
+    world_to_clip_scale: Vec2,
+}
+
+pub struct Camera {
+    pub position: Vec2,
+    pub zoom: f32,
+}
+
+impl Camera {
+    pub fn create() -> Self {
+        Self {
+            position: Vec2::default(),
+            zoom: 0.01,
+        }
+    }
+
+    fn world_to_clip_scale(&self, aspect_ratio: f32) -> Vec2 {
+        Vec2::new(self.zoom / aspect_ratio, self.zoom)
+    }
 }
 
 pub struct Renderer {
@@ -48,8 +68,7 @@ pub struct Renderer {
 
     gui: EguiRenderer,
 
-    pub camera_position: Vec2,
-    pub camera_zoom: f32,
+    pub camera: Camera,
 }
 
 impl Renderer {
@@ -89,8 +108,7 @@ impl Renderer {
             time_recorder,
             frame_slot_carousel,
             gui,
-            camera_position: Vec2::default(),
-            camera_zoom: 0.01,
+            camera: Camera::create(),
         }
     }
 
@@ -296,10 +314,10 @@ impl Renderer {
         let push_constants = GraphicsPushConstants {
             cell_capacity: CELL_CAPACITY,
             particle_radius: PARTICLE_VISUAL_SIZE,
-            world_size: WORLD_SIZE,
-            camera_position: self.camera_position,
-            camera_zoom: self.camera_zoom,
-            aspect_ratio: self.swapchain.aspect_ratio(),
+            camera_position: self.camera.position,
+            world_to_clip_scale: self
+                .camera
+                .world_to_clip_scale(self.swapchain.aspect_ratio()),
         };
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
 
@@ -349,6 +367,7 @@ impl Renderer {
             //     self.camera_position,
             //     self.camera_zoom,
             //     self.swapchain.aspect_ratio(),
+            //     [1.0, 0.0, 0.0, 1.0],
             //     Vec2::ZERO,
             //     Vec2::splat(CELL_SIZE),
             // );
@@ -431,13 +450,20 @@ impl Renderer {
         }
     }
 
+    pub fn screen_to_ndc(&self, screen_position: Vec2) -> Vec2 {
+        screen_position / self.swapchain.extent_as_vec2() * 2.0 - 1.0
+    }
+
+    pub fn ndc_to_world(&self, ndc_position: Vec2) -> Vec2 {
+        let world_to_clip_scale = self
+            .camera
+            .world_to_clip_scale(self.swapchain.aspect_ratio());
+
+        self.camera.position + (ndc_position / world_to_clip_scale)
+    }
+
     pub fn screen_to_world(&self, screen_position: Vec2) -> Vec2 {
-        let half_size = self.swapchain.extent_as_vec2() * 0.5;
-        let ndc = screen_position / half_size - 1.0;
-
-        let aspect_ratio = Vec2::new(self.swapchain.aspect_ratio(), 1.0);
-
-        self.camera_position + (ndc * aspect_ratio) / self.camera_zoom
+        self.ndc_to_world(self.screen_to_ndc(screen_position))
     }
 
     pub fn destroy(self, device: &ash::Device) {

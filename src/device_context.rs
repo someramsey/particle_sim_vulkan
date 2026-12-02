@@ -17,6 +17,22 @@ struct PhysicalDeviceCandidate {
     timestamp_support: Option<TimestampSupport>,
 }
 
+fn get_required_features<'a>(
+    features11: &'a mut vk::PhysicalDeviceVulkan11Features,
+    features12: &'a mut vk::PhysicalDeviceVulkan12Features,
+    features13: &'a mut vk::PhysicalDeviceVulkan13Features,
+) -> impl Iterator<Item = &'a mut vk::Bool32> {
+    [
+        &mut features11.storage_buffer16_bit_access,
+        &mut features11.uniform_and_storage_buffer16_bit_access,
+        &mut features12.host_query_reset,
+        &mut features12.shader_float16,
+        &mut features13.synchronization2,
+        &mut features13.dynamic_rendering,
+    ]
+    .into_iter()
+}
+
 impl PhysicalDeviceCandidate {
     pub fn query(
         instance: &ash::Instance,
@@ -112,17 +128,19 @@ impl PhysicalDeviceCandidate {
     }
 
     fn device_supports_features(instance: &ash::Instance, device: vk::PhysicalDevice) -> bool {
+        let mut features11 = vk::PhysicalDeviceVulkan11Features::default();
         let mut features12 = vk::PhysicalDeviceVulkan12Features::default();
         let mut features13 = vk::PhysicalDeviceVulkan13Features::default();
+
         let mut query = vk::PhysicalDeviceFeatures2::default()
+            .push_next(&mut features11)
             .push_next(&mut features12)
             .push_next(&mut features13);
 
         unsafe { instance.get_physical_device_features2(device, &mut query) };
 
-        return features12.host_query_reset == vk::TRUE
-            && features13.synchronization2 == vk::TRUE
-            && features13.dynamic_rendering == vk::TRUE;
+        get_required_features(&mut features11, &mut features12, &mut features13)
+            .all(|feature| *feature == vk::TRUE)
     }
 
     fn queue_family_supports_surface(
@@ -152,11 +170,13 @@ impl DeviceContext {
     ) -> ash::Device {
         let device_extension_names = [khr::swapchain::NAME.as_ptr()];
 
-        //keep the same as the filter for device candidates
-        let mut features12 = vk::PhysicalDeviceVulkan12Features::default().host_query_reset(true);
-        let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
-            .synchronization2(true)
-            .dynamic_rendering(true);
+        let mut features11 = vk::PhysicalDeviceVulkan11Features::default();
+        let mut features12 = vk::PhysicalDeviceVulkan12Features::default();
+        let mut features13 = vk::PhysicalDeviceVulkan13Features::default();
+
+        for feature in get_required_features(&mut features11, &mut features12, &mut features13) {
+            *feature = vk::TRUE;
+        }
 
         let queue_infos = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(queue_family_index)
@@ -165,6 +185,7 @@ impl DeviceContext {
         let device_create_info = vk::DeviceCreateInfo::default()
             .enabled_extension_names(&device_extension_names)
             .queue_create_infos(&queue_infos)
+            .push_next(&mut features11)
             .push_next(&mut features12)
             .push_next(&mut features13);
 

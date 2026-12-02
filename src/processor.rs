@@ -1,15 +1,11 @@
 use ash::vk;
 
 use crate::{
-    device_context::DeviceContext,
-    shader::shader,
-    storage::{CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, Storage, TOTAL_CAPACITY},
-    time_recorder::{TimeRecorder, TimestampTicket},
+    device_context::DeviceContext, shader::shader, storage::{CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, INTERACTION_RADIUS, Storage, TOTAL_CAPACITY}, time_recorder::{TimeRecorder, TimestampTicket},
 };
 
 const SIM_DELTATIME: f32 = 1.0 / 60.0;
 const WORKGROUP_SIZE: u32 = 64;
-pub const INTERACTION_RADIUS: f32 = 12.0;
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]

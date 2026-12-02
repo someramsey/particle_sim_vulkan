@@ -10,7 +10,10 @@ ash-window = "0.13.0"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 egui = "0.33.3"
 egui-winit = "0.33"
-egui-ash-renderer = { version = "0.11", features = ["vk-mem", "dynamic-rendering"] }
+egui-ash-renderer = { version = "0.11", features = [
+    "vk-mem",
+    "dynamic-rendering",
+] }
 glam = { version = "0.34.3", features = ["bytemuck"] }
 rand = "0.10.3"
 winit = "0.30.13"
