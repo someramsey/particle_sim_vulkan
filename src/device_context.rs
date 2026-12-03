@@ -252,17 +252,6 @@ impl DeviceContext {
         }
     }
 
-    pub fn create_descriptor_set_layout(
-        &self,
-        info: &vk::DescriptorSetLayoutCreateInfo,
-    ) -> vk::DescriptorSetLayout {
-        unsafe {
-            self.logical_device
-                .create_descriptor_set_layout(info, None)
-                .unwrap()
-        }
-    }
-
     pub fn allocate_descriptor_sets(
         &self,
         descriptor_pool: vk::DescriptorPool,

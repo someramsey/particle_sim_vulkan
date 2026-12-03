@@ -4,8 +4,15 @@ use ash::vk;
 use vk_mem::{Alloc, Allocation, Allocator};
 
 pub struct Buffer {
+    pub size: u64,
+    pub length: u64,
     pub handle: vk::Buffer,
     pub allocation: Allocation,
+}
+
+pub struct BufferRecipe {
+    pub usage: vk::BufferUsageFlags,
+    pub allocation_info: vk_mem::AllocationCreateInfo,
 }
 
 pub struct BufferManager(Arc<Allocator>);
@@ -15,20 +22,18 @@ impl BufferManager {
         BufferManager(allocator)
     }
 
-    pub fn create_buffer(
-        &mut self,
-        size: u64,
-        usage: vk::BufferUsageFlags,
-        allocation_create_info: vk_mem::AllocationCreateInfo,
-    ) -> Buffer {
+    pub fn create_buffer<T>(&mut self, recipe: &BufferRecipe, length: u64) -> Buffer {
         let Self(allocator) = self;
 
-        let buffer_info = vk::BufferCreateInfo::default().usage(usage).size(size);
+        let size = length * size_of::<T>() as u64;
+        let buffer_info = vk::BufferCreateInfo::default()
+            .usage(recipe.usage)
+            .size(size);
 
         let (handle, allocation) =
-            unsafe { allocator.create_buffer(&buffer_info, &allocation_create_info) }.unwrap();
+            unsafe { allocator.create_buffer(&buffer_info, &recipe.allocation_info) }.unwrap();
 
-        Buffer { handle, allocation }
+        Buffer { handle, allocation, size, length }
     }
 
     pub fn write_to_buffer_from_slice(&self, buffer: &mut Buffer, data: &[u8]) {

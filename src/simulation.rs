@@ -4,8 +4,12 @@ use std::{os::raw::c_char, sync::Arc};
 use winit::raw_window_handle;
 
 use crate::{
-    buffer_manager::BufferManager, device_context::DeviceContext, gui::EguiFrame,
-    processor::Processor, renderer::Renderer, storage::Storage,
+    buffer_manager::BufferManager,
+    device_context::DeviceContext,
+    gui::EguiFrame,
+    processor::{Direction, Processor},
+    renderer::Renderer,
+    storage::Storage,
 };
 
 pub struct Simulation {
@@ -113,12 +117,13 @@ impl Simulation {
     pub fn step(&mut self, egui_frame: EguiFrame) {
         self.processor.step(&self.device_context, &self.storage);
 
-        self.renderer.step(
-            &self.device_context,
-            self.storage
-                .descriptor_set_from_direction(self.processor.direction.invert()),
-            egui_frame,
-        );
+        let opposite_particles_set = match self.processor.direction {
+            Direction::Forward => self.storage.backwards_set,
+            Direction::Backward => self.storage.forwards_set,
+        };
+
+        self.renderer
+            .step(&self.device_context, opposite_particles_set, egui_frame);
     }
 
     pub fn zoom(&mut self, mouse_position: Vec2, delta: f32) {

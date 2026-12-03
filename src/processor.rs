@@ -1,7 +1,10 @@
 use ash::vk;
 
 use crate::{
-    device_context::DeviceContext, shader::shader, storage::{CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, INTERACTION_RADIUS, Storage, TOTAL_CAPACITY}, time_recorder::{TimeRecorder, TimestampTicket},
+    device_context::DeviceContext,
+    shader::shader,
+    storage::{CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, INTERACTION_RADIUS, Storage, TOTAL_CAPACITY},
+    time_recorder::{TimeRecorder, TimestampTicket},
 };
 
 const SIM_DELTATIME: f32 = 1.0 / 60.0;
@@ -91,7 +94,7 @@ impl Processor {
     ) -> (vk::Pipeline, vk::PipelineLayout) {
         let device = &device_context.logical_device;
 
-        let set_layouts = [storage.descriptor_set_layout];
+        let set_layouts = [storage.fixed_layout, storage.ping_pong_layout];
         let push_ranges = [vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::COMPUTE)
             .offset(0)
@@ -157,8 +160,6 @@ impl Processor {
         };
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
 
-        let output_counts = storage.output_counts_from_direction(self.direction);
-
         unsafe {
             let info = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
@@ -187,16 +188,21 @@ impl Processor {
                 &vk::DependencyInfo::default().memory_barriers(&before_fill),
             );
 
+            let target_cell_populations_buffer = match self.direction {
+                Direction::Forward => &storage.buffers.cell_populations_b,
+                Direction::Backward => &storage.buffers.cell_populations_a,
+            };
+
             device.cmd_fill_buffer(
                 self.command_buffer,
-                output_counts.handle,
+                target_cell_populations_buffer.handle,
                 0,
                 vk::WHOLE_SIZE,
                 0,
             );
             device.cmd_fill_buffer(
                 self.command_buffer,
-                storage.arrival_counts_buffer.handle,
+                storage.buffers.migrations.handle,
                 0,
                 vk::WHOLE_SIZE,
                 0,
@@ -223,12 +229,18 @@ impl Processor {
                 vk::PipelineBindPoint::COMPUTE,
                 self.pipeline,
             );
+
+            let ping_pong_set = match self.direction {
+                Direction::Forward => storage.forwards_set,
+                Direction::Backward => storage.backwards_set,
+            };
+
             device.cmd_bind_descriptor_sets(
                 self.command_buffer,
                 vk::PipelineBindPoint::COMPUTE,
                 self.pipeline_layout,
                 0,
-                &[storage.descriptor_set_from_direction(self.direction)],
+                &[storage.fixed_set, ping_pong_set],
                 &[],
             );
             device.cmd_push_constants(

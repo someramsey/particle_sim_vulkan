@@ -12,16 +12,18 @@ struct PushConstants
 [[vk::push_constant]]
 PushConstants params;
 
+[[vk::binding(0, 1)]]
+StructuredBuffer<Particle> particlesInput;
+[[vk::binding(1, 1)]]
+StructuredBuffer<uint> cellPopulationInput;
+
+[[vk::binding(2, 1)]]
+RWStructuredBuffer<Particle> particlesOutput;
+[[vk::binding(3, 1)]]
+RWStructuredBuffer<uint> cellPopulationOutput;
+
 [[vk::binding(0, 0)]]
-StructuredBuffer<Particle> inputParticles;
-[[vk::binding(1, 0)]]
-StructuredBuffer<uint> inputCounts;
-[[vk::binding(2, 0)]]
-RWStructuredBuffer<Particle> outputParticles;
-[[vk::binding(3, 0)]]
-RWStructuredBuffer<uint> outputCounts;
-[[vk::binding(4, 0)]]
-RWStructuredBuffer<uint> arrivalCounts;
+RWStructuredBuffer<uint> cellMigrations;
 
 static const float REPULSION = 400.0;
 static const float DAMPING = 0.995;
@@ -29,7 +31,7 @@ static const float MAX_STEP_FRACTION = 150;
 
 uint populationOf(uint cellIndex)
 {
-    return min(inputCounts[cellIndex], params.cellCapacity);
+    return min(cellPopulationInput[cellIndex], params.cellCapacity);
 }
 
 uint cellIndexOf(int2 cellCoordinate)
@@ -51,7 +53,7 @@ void main(uint3 dispatchThreadId: SV_DispatchThreadID)
     if (ownSlotInCell >= populationOf(ownCellIndex))
         return;
 
-    Particle self = inputParticles[slotIndex];
+    Particle self = particlesInput[slotIndex];
 
     int gridLength = int(params.gridLength);
     int2 ownCell = int2(ownCellIndex % params.gridLength, ownCellIndex / params.gridLength);
@@ -101,7 +103,7 @@ void main(uint3 dispatchThreadId: SV_DispatchThreadID)
                 if (otherSlotIndex == slotIndex)
                     continue;
 
-                Particle other = inputParticles[otherSlotIndex];
+                Particle other = particlesInput[otherSlotIndex];
                 float2 toOther = (other.position + seamShift) - self.position;
                 float distanceSq = dot(toOther, toOther);
 
@@ -144,11 +146,11 @@ void main(uint3 dispatchThreadId: SV_DispatchThreadID)
 
     if (newCellIndex != ownCellIndex)
     {
-        uint arrivalTicket;
-        InterlockedAdd(arrivalCounts[newCellIndex], 1, arrivalTicket);
+        uint entryRank;
+        InterlockedAdd(cellMigrations[newCellIndex], 1, entryRank);
 
         uint freeSlotsAtStepStart = params.cellCapacity - populationOf(newCellIndex);
-        if (arrivalTicket >= freeSlotsAtStepStart)
+        if (entryRank >= freeSlotsAtStepStart)
         {
             float2 ownCellMin = float2(ownCell) * params.cellSize;
             float2 ownCellMax = ownCellMin + params.cellSize * 0.999;
@@ -158,10 +160,10 @@ void main(uint3 dispatchThreadId: SV_DispatchThreadID)
     }
 
     uint claimedSlot;
-    InterlockedAdd(outputCounts[newCellIndex], 1, claimedSlot);
+    InterlockedAdd(cellPopulationOutput[newCellIndex], 1, claimedSlot);
 
     Particle result;
     result.position = newPosition;
     result.velocity = newVelocity;
-    outputParticles[newCellIndex * params.cellCapacity + claimedSlot] = result;
+    particlesOutput[newCellIndex * params.cellCapacity + claimedSlot] = result;
 }

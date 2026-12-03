@@ -119,7 +119,7 @@ impl Renderer {
     ) -> (vk::Pipeline, vk::PipelineLayout) {
         let device = &device_context.logical_device;
 
-        let set_layouts = [particle_storage.descriptor_set_layout];
+        let set_layouts = [particle_storage.ping_pong_layout];
         let push_ranges = [vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::VERTEX)
             .offset(0)
