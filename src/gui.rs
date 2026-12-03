@@ -15,7 +15,7 @@ pub struct EguiRenderer {
 }
 
 impl EguiRenderer {
-    pub fn create(
+    pub fn new(
         device_context: &DeviceContext,
         allocator: Arc<vk_mem::Allocator>,
         color_format: vk::Format,
@@ -115,7 +115,7 @@ pub struct Gui {
 }
 
 impl Gui {
-    pub fn create(window: Rc<Window>) -> Self {
+    pub fn new(window: Rc<Window>) -> Self {
         let context = egui::Context::default();
         let egui_state: egui_winit::State = egui_winit::State::new(
             context.clone(),

@@ -72,7 +72,7 @@ impl TimeRecorderState {
 pub struct TimeRecorder(Option<TimeRecorderState>);
 
 impl TimeRecorder {
-    pub fn create(device_context: &DeviceContext, timer_amount: u32) -> Self {
+    pub fn new(device_context: &DeviceContext, timer_amount: u32) -> Self {
         let Some(support) = &device_context.timestamp_support else {
             return Self(None);
         };

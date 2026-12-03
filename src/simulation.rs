@@ -23,7 +23,7 @@ pub struct Simulation {
 }
 
 impl Simulation {
-    pub fn create(
+    pub fn new(
         display_handle: raw_window_handle::RawDisplayHandle,
         window_handle: raw_window_handle::RawWindowHandle,
         window_width: u32,
@@ -53,11 +53,11 @@ impl Simulation {
                 .expect("Failed to create allocator"),
             );
 
-            let mut buffer_manager = BufferManager::create(allocator.clone());
+            let mut buffer_manager = BufferManager::new(allocator.clone());
 
-            let storage = Storage::create(&device_context, &mut buffer_manager);
+            let storage = Storage::new(&device_context, &mut buffer_manager);
 
-            let renderer = Renderer::create(
+            let renderer = Renderer::new(
                 &instance,
                 &device_context,
                 surface_loader,
@@ -68,7 +68,7 @@ impl Simulation {
                 window_height,
             );
 
-            let processor = Processor::create(&device_context, &storage);
+            let processor = Processor::new(&device_context, &storage);
 
             Simulation {
                 instance,

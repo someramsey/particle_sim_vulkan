@@ -44,7 +44,7 @@ pub struct Camera {
 }
 
 impl Camera {
-    pub fn create() -> Self {
+    pub fn new() -> Self {
         Self {
             position: Vec2::default(),
             zoom: 0.01,
@@ -72,7 +72,7 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub fn create(
+    pub fn new(
         instance: &ash::Instance,
         device_context: &DeviceContext,
         surface_loader: khr::surface::Instance,
@@ -82,7 +82,7 @@ impl Renderer {
         window_width: u32,
         window_height: u32,
     ) -> Self {
-        let swapchain = SwapchainContext::create(
+        let swapchain = SwapchainContext::new(
             instance,
             device_context,
             &surface_loader,
@@ -91,13 +91,13 @@ impl Renderer {
             window_height,
         );
 
-        let mut time_recorder = TimeRecorder::create(device_context, IN_FLIGHT_FRAME_COUNT as u32);
-        let frame_slot_carousel = FrameSlotCarousel::create(&device_context, &mut time_recorder);
+        let mut time_recorder = TimeRecorder::new(device_context, IN_FLIGHT_FRAME_COUNT as u32);
+        let frame_slot_carousel = FrameSlotCarousel::new(&device_context, &mut time_recorder);
 
         let (pipeline, pipeline_layout) =
             Self::create_pipeline(device_context, swapchain.format, storage);
 
-        let gui = EguiRenderer::create(device_context, allocator, swapchain.format);
+        let gui = EguiRenderer::new(device_context, allocator, swapchain.format);
 
         Renderer {
             surface_loader,
@@ -108,7 +108,7 @@ impl Renderer {
             time_recorder,
             frame_slot_carousel,
             gui,
-            camera: Camera::create(),
+            camera: Camera::new(),
         }
     }
 

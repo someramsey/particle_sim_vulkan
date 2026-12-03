@@ -19,7 +19,7 @@ pub struct SwapchainContext {
 }
 
 impl SwapchainContext {
-    pub fn create(
+    pub fn new(
         instance: &ash::Instance,
         device_context: &DeviceContext,
         surface_loader: &khr::surface::Instance,

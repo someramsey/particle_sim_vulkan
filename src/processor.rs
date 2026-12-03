@@ -52,7 +52,7 @@ pub struct Processor {
 }
 
 impl Processor {
-    pub fn create(device_context: &DeviceContext, storage: &Storage) -> Self {
+    pub fn new(device_context: &DeviceContext, storage: &Storage) -> Self {
         let command_pool =
             device_context.create_command_pool(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
         let [command_buffer] = device_context
@@ -72,7 +72,7 @@ impl Processor {
 
         let (pipeline, pipeline_layout) = Self::create_pipeline(device_context, storage);
 
-        let mut time_recorder = TimeRecorder::create(device_context, 1);
+        let mut time_recorder = TimeRecorder::new(device_context, 1);
         let timestamp_ticket = time_recorder.create_timestamp_ticket();
 
         Processor {

@@ -18,7 +18,7 @@ pub struct BufferRecipe {
 pub struct BufferManager(Arc<Allocator>);
 
 impl BufferManager {
-    pub fn create(allocator: Arc<Allocator>) -> Self {
+    pub fn new(allocator: Arc<Allocator>) -> Self {
         BufferManager(allocator)
     }
 

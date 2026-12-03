@@ -67,14 +67,14 @@ impl ApplicationHandler for App {
                 .expect("Failed to create window"),
         );
 
-        let simulation = Simulation::create(
+        let simulation = Simulation::new(
             event_loop.display_handle().unwrap().as_raw(),
             window.window_handle().unwrap().as_raw(),
             WINDOW_WIDTH,
             WINDOW_HEIGHT,
         );
 
-        let gui = Gui::create(window.clone());
+        let gui = Gui::new(window.clone());
 
         self.state = Some(State {
             simulation,

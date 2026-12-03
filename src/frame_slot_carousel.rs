@@ -20,7 +20,7 @@ pub struct FrameSlotCarousel {
 }
 
 impl FrameSlotCarousel {
-    pub fn create(device_context: &DeviceContext, time_recorder: &mut TimeRecorder) -> Self {
+    pub fn new(device_context: &DeviceContext, time_recorder: &mut TimeRecorder) -> Self {
         let command_pool =
             device_context.create_command_pool(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
 

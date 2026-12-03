@@ -162,7 +162,7 @@ pub struct Storage {
 }
 
 impl Storage {
-    pub fn create(device_context: &DeviceContext, buffer_manager: &mut BufferManager) -> Self {
+    pub fn new(device_context: &DeviceContext, buffer_manager: &mut BufferManager) -> Self {
         let storage_buffer_recipe = BufferRecipe {
             usage: vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
             allocation_info: vk_mem::AllocationCreateInfo {
