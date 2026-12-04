@@ -90,8 +90,8 @@ impl ApplicationHandler for App {
             return;
         };
 
-        let egui_frame = app_state.gui.step(&mut app_state.simulation);
-        app_state.simulation.step(egui_frame);
+        app_state.gui.run(&mut app_state.simulation);
+        app_state.simulation.run();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {

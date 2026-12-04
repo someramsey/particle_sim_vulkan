@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, rc::Rc, sync::Arc};
+use std::{collections::VecDeque, println, rc::Rc, sync::Arc};
 
 use ash::vk;
 use egui_winit::EventResponse;
@@ -8,10 +8,18 @@ use crate::{
     device_context::DeviceContext, renderer::IN_FLIGHT_FRAME_COUNT, simulation::Simulation,
 };
 
+struct Frame {
+    primitives: Vec<egui::ClippedPrimitive>,
+    pixels_per_point: f32,
+}
+
 pub struct EguiRenderer {
     egui_renderer: egui_ash_renderer::Renderer,
     egui_command_pool: vk::CommandPool,
     textures_to_free: VecDeque<Vec<egui::TextureId>>,
+
+    textures_delta: Option<egui::TexturesDelta>,
+    frame: Option<Frame>,
 }
 
 impl EguiRenderer {
@@ -41,29 +49,29 @@ impl EguiRenderer {
             egui_renderer,
             egui_command_pool,
             textures_to_free: VecDeque::new(),
+            textures_delta: None,
+            frame: None,
         }
     }
 
-    pub fn sync_egui_textures(
-        &mut self,
-        device_context: &DeviceContext,
-        textures_delta: egui::TexturesDelta,
-    ) {
-        self.egui_renderer
-            .set_textures(
-                device_context.queue,
-                self.egui_command_pool,
-                &textures_delta.set,
-            )
-            .expect("Failed to set egui textures");
-
-        self.textures_to_free.push_back(textures_delta.free);
-
-        if self.textures_to_free.len() > IN_FLIGHT_FRAME_COUNT {
-            let old = self.textures_to_free.pop_front().unwrap();
+    pub fn sync_egui_textures(&mut self, device_context: &DeviceContext) {
+        if let Some(textures_delta) = self.textures_delta.take() {
             self.egui_renderer
-                .free_textures(&old)
-                .expect("Failed to free egui textures");
+                .set_textures(
+                    device_context.queue,
+                    self.egui_command_pool,
+                    &textures_delta.set,
+                )
+                .expect("Failed to set egui textures");
+
+            self.textures_to_free.push_back(textures_delta.free);
+
+            if self.textures_to_free.len() > IN_FLIGHT_FRAME_COUNT {
+                let old = self.textures_to_free.pop_front().unwrap();
+                self.egui_renderer
+                    .free_textures(&old)
+                    .expect("Failed to free egui textures");
+            }
         }
     }
 
@@ -74,38 +82,37 @@ impl EguiRenderer {
         image_view: vk::ImageView,
         render_area: vk::Rect2D,
         extent: vk::Extent2D,
-        pixels_per_point: f32,
-        primitives: Vec<egui::ClippedPrimitive>,
     ) {
-        let color_attachments = [vk::RenderingAttachmentInfo::default()
-            .image_view(image_view)
-            .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-            .load_op(vk::AttachmentLoadOp::LOAD)
-            .store_op(vk::AttachmentStoreOp::STORE)];
+        if let Some(frame) = self.frame.take() {
+            let color_attachments = [vk::RenderingAttachmentInfo::default()
+                .image_view(image_view)
+                .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::LOAD)
+                .store_op(vk::AttachmentStoreOp::STORE)];
 
-        let rendering_info = vk::RenderingInfo::default()
-            .render_area(render_area)
-            .layer_count(1)
-            .color_attachments(&color_attachments);
+            let rendering_info = vk::RenderingInfo::default()
+                .render_area(render_area)
+                .layer_count(1)
+                .color_attachments(&color_attachments);
 
-        unsafe { device.cmd_begin_rendering(command_buffer, &rendering_info) };
+            unsafe { device.cmd_begin_rendering(command_buffer, &rendering_info) };
 
-        self.egui_renderer
-            .cmd_draw(command_buffer, extent, pixels_per_point, &primitives)
-            .expect("Failed to record egui draw");
+            self.egui_renderer
+                .cmd_draw(
+                    command_buffer,
+                    extent,
+                    frame.pixels_per_point,
+                    &frame.primitives,
+                )
+                .expect("Failed to record egui draw");
 
-        unsafe { device.cmd_end_rendering(command_buffer) };
+            unsafe { device.cmd_end_rendering(command_buffer) };
+        }
     }
 
     pub fn destroy(self, device: &ash::Device) {
         unsafe { device.destroy_command_pool(self.egui_command_pool, None) };
     }
-}
-
-pub struct EguiFrame {
-    pub textures_delta: egui::TexturesDelta,
-    pub primitives: Vec<egui::ClippedPrimitive>,
-    pub pixels_per_point: f32,
 }
 
 pub struct Gui {
@@ -133,7 +140,7 @@ impl Gui {
         }
     }
 
-    pub fn step(&mut self, simulation: &mut Simulation) -> EguiFrame {
+    pub fn run(&mut self, simulation: &mut Simulation) {
         let input = self.egui_state.take_egui_input(&self.window);
 
         let output = self.context.run(input, |ctx| self.build(ctx, simulation));
@@ -145,11 +152,16 @@ impl Gui {
             .context
             .tessellate(output.shapes, output.pixels_per_point);
 
-        EguiFrame {
-            textures_delta: output.textures_delta,
-            pixels_per_point: output.pixels_per_point,
+        simulation
+            .renderer
+            .egui_renderer
+            .textures_delta
+            .replace(output.textures_delta);
+
+        simulation.renderer.egui_renderer.frame.replace(Frame {
             primitives,
-        }
+            pixels_per_point: output.pixels_per_point,
+        });
     }
 
     pub fn handle_event(&mut self, event: &WindowEvent) -> EventResponse {
@@ -158,7 +170,8 @@ impl Gui {
 
     fn build(&self, ctx: &egui::Context, simulation: &mut Simulation) {
         egui::Window::new("Debug").show(ctx, |ui| {
-            let (physics_ms, render_ms) = simulation.stats();
+            let physics_ms = simulation.processor.time_recorder.average();
+            let render_ms = simulation.renderer.time_recorder.average();
 
             let format_time = |label: &str, ms: Option<f64>| {
                 ms.map_or_else(
@@ -170,5 +183,36 @@ impl Gui {
             ui.label(format_time("Physics time", physics_ms));
             ui.label(format_time("Render time", render_ms));
         });
+
+        egui::Area::new(egui::Id::new("control_tray"))
+            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -10.0])
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let running = simulation.running;
+
+                        let icon = |s: &str| egui::RichText::new(s).size(24.0);
+
+                        if ui
+                            .add_enabled(!running, egui::Button::new(icon("⏵")))
+                            .clicked()
+                        {
+                            simulation.running = true;
+                        }
+                        if ui
+                            .add_enabled(running, egui::Button::new(icon("⏸")))
+                            .clicked()
+                        {
+                            simulation.running = false;
+                        }
+                        if ui
+                            .add_enabled(!running, egui::Button::new(icon("⏭")))
+                            .clicked()
+                        {
+                            simulation.step();
+                        }
+                    });
+                });
+            });
     }
 }
