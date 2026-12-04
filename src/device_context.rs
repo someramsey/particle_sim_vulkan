@@ -27,6 +27,7 @@ fn get_required_features<'a>(
         &mut features11.uniform_and_storage_buffer16_bit_access,
         &mut features12.host_query_reset,
         &mut features12.shader_float16,
+        &mut features12.scalar_block_layout,
         &mut features13.synchronization2,
         &mut features13.dynamic_rendering,
     ]
