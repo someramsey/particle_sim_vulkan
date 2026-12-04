@@ -6,8 +6,8 @@ use vk_mem::Allocator;
 
 use crate::{
     device_context::DeviceContext,
+    egui_renderer::EguiRenderer,
     frame_slot_carousel::FrameSlotCarousel,
-    gui::EguiRenderer,
     shader::shader,
     storage::{
         CELL_CAPACITY, PARTICLE_BODY_RADIUS, PARTICLE_POLES_AMOUNT, PARTICLE_TYPE_AMOUNT, Storage,

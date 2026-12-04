@@ -1,0 +1,118 @@
+use std::{collections::VecDeque, sync::Arc};
+
+use crate::{device_context::DeviceContext, renderer::IN_FLIGHT_FRAME_COUNT};
+use ash::vk;
+
+struct EguiFrame {
+    primitives: Vec<egui::ClippedPrimitive>,
+    pixels_per_point: f32,
+}
+
+pub struct EguiRenderer {
+    egui_renderer: egui_ash_renderer::Renderer,
+    egui_command_pool: vk::CommandPool,
+
+    textures_to_upload: VecDeque<Vec<(egui::TextureId, egui::epaint::ImageDelta)>>,
+    textures_to_free: VecDeque<Vec<egui::TextureId>>,
+
+    frame: Option<EguiFrame>,
+}
+
+impl EguiRenderer {
+    pub fn new(
+        device_context: &DeviceContext,
+        allocator: Arc<vk_mem::Allocator>,
+        color_format: vk::Format,
+    ) -> Self {
+        let egui_renderer = egui_ash_renderer::Renderer::with_vk_mem_allocator(
+            allocator,
+            device_context.logical_device.clone(),
+            egui_ash_renderer::DynamicRendering {
+                color_attachment_format: color_format,
+                depth_attachment_format: None,
+            },
+            egui_ash_renderer::Options {
+                in_flight_frames: IN_FLIGHT_FRAME_COUNT,
+                ..Default::default()
+            },
+        )
+        .expect("Failed to create Egui Renderer");
+
+        let egui_command_pool =
+            device_context.create_command_pool(vk::CommandPoolCreateFlags::TRANSIENT);
+
+        Self {
+            egui_renderer,
+            egui_command_pool,
+            textures_to_upload: VecDeque::new(),
+            textures_to_free: VecDeque::new(),
+            frame: None,
+        }
+    }
+
+    pub fn deliver_textures_delta(&mut self, textures_delta: egui::TexturesDelta) {
+        self.textures_to_upload.push_back(textures_delta.set);
+        self.textures_to_free.push_back(textures_delta.free);
+    }
+
+    pub fn set_frame(&mut self, primitives: Vec<egui::ClippedPrimitive>, pixels_per_point: f32) {
+        self.frame.replace(EguiFrame {
+            pixels_per_point,
+            primitives,
+        });
+    }
+
+    pub fn sync_egui_textures(&mut self, device_context: &DeviceContext) {
+        while let Some(set) = self.textures_to_upload.pop_front() {
+            self.egui_renderer
+                .set_textures(device_context.queue, self.egui_command_pool, &set)
+                .expect("Failed to set egui textures");
+        }
+
+        while self.textures_to_free.len() > IN_FLIGHT_FRAME_COUNT {
+            let old = self.textures_to_free.pop_front().unwrap();
+            self.egui_renderer
+                .free_textures(&old)
+                .expect("Failed to free egui textures");
+        }
+    }
+
+    pub fn render(
+        &mut self,
+        device: &ash::Device,
+        command_buffer: vk::CommandBuffer,
+        image_view: vk::ImageView,
+        render_area: vk::Rect2D,
+        extent: vk::Extent2D,
+    ) {
+        if let Some(frame) = self.frame.take() {
+            let color_attachments = [vk::RenderingAttachmentInfo::default()
+                .image_view(image_view)
+                .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::LOAD)
+                .store_op(vk::AttachmentStoreOp::STORE)];
+
+            let rendering_info = vk::RenderingInfo::default()
+                .render_area(render_area)
+                .layer_count(1)
+                .color_attachments(&color_attachments);
+
+            unsafe { device.cmd_begin_rendering(command_buffer, &rendering_info) };
+
+            self.egui_renderer
+                .cmd_draw(
+                    command_buffer,
+                    extent,
+                    frame.pixels_per_point,
+                    &frame.primitives,
+                )
+                .expect("Failed to record egui draw");
+
+            unsafe { device.cmd_end_rendering(command_buffer) };
+        }
+    }
+
+    pub fn destroy(self, device: &ash::Device) {
+        unsafe { device.destroy_command_pool(self.egui_command_pool, None) };
+    }
+}

@@ -1,6 +1,7 @@
 mod buffer_manager;
 mod debug_renderer;
 mod device_context;
+mod egui_renderer;
 mod frame_slot_carousel;
 mod gui;
 mod processor;
