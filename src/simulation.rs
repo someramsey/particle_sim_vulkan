@@ -69,8 +69,7 @@ impl Simulation {
                 window_height,
             );
 
-            let mut processor = Processor::new(&device_context, &storage);
-            processor.step(&device_context, &storage);
+            let processor = Processor::new(&device_context, &storage);
 
             Simulation {
                 instance,
@@ -116,8 +115,8 @@ impl Simulation {
         }
 
         let opposite_particles_set = match self.processor.direction {
-            Direction::Forward => self.storage.backwards_set,
-            Direction::Backward => self.storage.forwards_set,
+            Direction::Forward => self.storage.forwards_set,
+            Direction::Backward => self.storage.backwards_set,
         };
 
         self.renderer.step(
