@@ -1,28 +1,37 @@
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
+use glam::Vec2;
 
 use crate::{
-    buffer_manager::{Buffer, BufferManager, BufferRecipe}, device_context::DeviceContext, processor::Direction,
+    buffer_manager::{Buffer, BufferManager, BufferRecipe},
+    device_context::DeviceContext,
 };
 
-pub const PARTICLE_VISUAL_SIZE: f32 = 1.0;
-pub const INTERACTION_RADIUS: f32 = 12.0;
-pub const CELL_SIZE: f32 = 32.0;
-pub const CELL_CAPACITY: u32 = 128;
-pub const GRID_LENGTH: u32 = 20;
-pub const WORLD_SIZE: f32 = GRID_LENGTH as f32 * CELL_SIZE;
-pub const TOTAL_CELL_COUNT: u32 = GRID_LENGTH * GRID_LENGTH;
+pub const PARTICLE_TYPE_AMOUNT: u32 = 4;
+pub const PARTICLE_BODY_RADIUS: f32 = 1.0; //in world units
+pub const PARTICLE_BODY_REPULSION_STRENGTH: f32 = 500.0; //natural seperation forces of the cores
+pub const PARTICLE_POLES: u32 = 2; //must match the shader
+pub const PARTICLE_POLES_INTERACTION_RANGE: f32 = 7.0; //should be below cell width
+
+pub const CELL_WIDTH: f32 = PARTICLE_BODY_RADIUS * 12.0;
+pub const CELL_CAPACITY: u32 = 96; //must match the shader
+pub const GRID_CELLS: u32 = 300; //amount of cells for one axis
+
+pub const GRID_WIDTH: f32 = GRID_CELLS as f32 * CELL_WIDTH;
+pub const TOTAL_CELL_COUNT: u32 = GRID_CELLS * GRID_CELLS;
 pub const TOTAL_CAPACITY: u32 = TOTAL_CELL_COUNT * CELL_CAPACITY;
+const _TOTAL_PARTICLES: u32 = TOTAL_CELL_COUNT * INITIAL_FILL;
 
-const INITIAL_FILL: u32 = CELL_CAPACITY / 4 * 2;
-
-const TOTAL_PARTICLES: u32 = TOTAL_CELL_COUNT * INITIAL_FILL;
+const INITIAL_FILL: u32 = 10;
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 struct Particle {
     position: [f32; 2],
     velocity: [f32; 2],
+    rotation: f32,
+    angular_velocity: f32,
+    kind: u32,
 }
 
 fn populate(
@@ -30,25 +39,65 @@ fn populate(
     buffer_manager: &mut BufferManager,
     particles_buffer: &Buffer,
     populations_buffer: &Buffer,
+    force_matrix_buffer: &Buffer,
+    pole_offsets_buffer: &Buffer,
 ) {
     let mut particles = vec![Particle::zeroed(); TOTAL_CAPACITY as usize];
     let populations = vec![INITIAL_FILL; TOTAL_CELL_COUNT as usize];
 
-    for cell_y in 0..GRID_LENGTH {
-        for cell_x in 0..GRID_LENGTH {
-            let cell_index = cell_y * GRID_LENGTH + cell_x;
+    for cell_y in 0..GRID_CELLS {
+        for cell_x in 0..GRID_CELLS {
+            let cell_index = cell_y * GRID_CELLS + cell_x;
 
             for slot in 0..INITIAL_FILL {
                 particles[(cell_index * CELL_CAPACITY + slot) as usize] = Particle {
                     position: [
-                        (cell_x as f32 + rand::random_range(0.0..1.0)) * CELL_SIZE,
-                        (cell_y as f32 + rand::random_range(0.0..1.0)) * CELL_SIZE,
+                        (cell_x as f32 + rand::random_range(0.0..1.0)) * CELL_WIDTH,
+                        (cell_y as f32 + rand::random_range(0.0..1.0)) * CELL_WIDTH,
                     ],
                     velocity: [0.0, 0.0],
+                    rotation: 0.0,
+                    angular_velocity: 0.0,
+                    kind: rand::random_range(0..PARTICLE_TYPE_AMOUNT),
                 };
             }
         }
     }
+
+    let force_matrix = {
+        let mut matrix: Vec<f32> = vec![
+            0.0;
+            (PARTICLE_TYPE_AMOUNT * PARTICLE_TYPE_AMOUNT * PARTICLE_POLES * PARTICLE_POLES)
+                as usize
+        ];
+
+        let mut attraction = |type_a, pole_a, type_b, pole_b, strength| {
+            matrix[(((type_a * PARTICLE_TYPE_AMOUNT + type_b) * PARTICLE_POLES + pole_a)
+                * PARTICLE_POLES
+                + pole_b) as usize] = strength;
+            matrix[(((type_b * PARTICLE_TYPE_AMOUNT + type_a) * PARTICLE_POLES + pole_b)
+                * PARTICLE_POLES
+                + pole_a) as usize] = strength;
+        };
+
+        attraction(0, 0, 0, 0, -9.0);
+        attraction(0, 0, 0, 1, -9.0);
+        attraction(0, 1, 0, 1, -9.0);
+
+        attraction(1, 0, 1, 0, -9.0);
+        attraction(1, 0, 1, 1, -9.0);
+        attraction(1, 1, 1, 1, -9.0);
+
+        attraction(0, 0, 1, 1, 12.0);
+        attraction(0, 1, 1, 0, 12.0);
+
+        matrix
+    };
+
+    let pole_offsets: [Vec2; PARTICLE_POLES as usize] = std::array::from_fn(|k| {
+        let angle = std::f32::consts::TAU * k as f32 / PARTICLE_POLES as f32;
+        Vec2::from_angle(angle) * PARTICLE_BODY_RADIUS
+    });
 
     let staging_buffer_recipe = BufferRecipe {
         usage: vk::BufferUsageFlags::TRANSFER_SRC,
@@ -63,6 +112,10 @@ fn populate(
         buffer_manager.create_buffer::<Particle>(&staging_buffer_recipe, particles_buffer.length);
     let mut population_staging_buffer =
         buffer_manager.create_buffer::<u32>(&staging_buffer_recipe, populations_buffer.length);
+    let mut force_matrix_staging_buffer =
+        buffer_manager.create_buffer::<f32>(&staging_buffer_recipe, force_matrix_buffer.length);
+    let mut pole_offsets_staging_buffer =
+        buffer_manager.create_buffer::<Vec2>(&staging_buffer_recipe, pole_offsets_buffer.length);
 
     buffer_manager.write_to_buffer_from_slice(
         &mut particles_staging_buffer,
@@ -71,6 +124,15 @@ fn populate(
     buffer_manager.write_to_buffer_from_slice(
         &mut population_staging_buffer,
         bytemuck::cast_slice(&populations),
+    );
+    buffer_manager.write_to_buffer_from_slice(
+        &mut force_matrix_staging_buffer,
+        bytemuck::cast_slice(&force_matrix),
+    );
+
+    buffer_manager.write_to_buffer_from_slice(
+        &mut pole_offsets_staging_buffer,
+        bytemuck::cast_slice(&pole_offsets),
     );
 
     unsafe {
@@ -101,6 +163,20 @@ fn populate(
             &[vk::BufferCopy::default().size(populations_buffer.size)],
         );
 
+        device_context.logical_device.cmd_copy_buffer(
+            command_buffer,
+            force_matrix_staging_buffer.handle,
+            force_matrix_buffer.handle,
+            &[vk::BufferCopy::default().size(force_matrix_buffer.size)],
+        );
+
+        device_context.logical_device.cmd_copy_buffer(
+            command_buffer,
+            pole_offsets_staging_buffer.handle,
+            pole_offsets_buffer.handle,
+            &[vk::BufferCopy::default().size(pole_offsets_buffer.size)],
+        );
+
         device_context
             .logical_device
             .end_command_buffer(command_buffer)
@@ -127,6 +203,8 @@ fn populate(
 
     buffer_manager.destroy_buffer(particles_staging_buffer);
     buffer_manager.destroy_buffer(population_staging_buffer);
+    buffer_manager.destroy_buffer(force_matrix_staging_buffer);
+    buffer_manager.destroy_buffer(pole_offsets_staging_buffer);
 }
 
 pub struct Buffers {
@@ -135,7 +213,9 @@ pub struct Buffers {
     pub cell_populations_a: Buffer,
     pub cell_populations_b: Buffer,
 
-    pub migrations: Buffer,
+    pub migrations: Buffer, //count of particles trying to migrate into the cell
+    pub force_matrix: Buffer, //attraction forces of particle pole interactions
+    pub poles_offsets: Buffer,
 }
 
 impl Buffers {
@@ -145,6 +225,8 @@ impl Buffers {
         buffer_manager.destroy_buffer(self.particles_b);
         buffer_manager.destroy_buffer(self.cell_populations_b);
         buffer_manager.destroy_buffer(self.migrations);
+        buffer_manager.destroy_buffer(self.force_matrix);
+        buffer_manager.destroy_buffer(self.poles_offsets);
     }
 }
 
@@ -163,12 +245,19 @@ pub struct Storage {
 
 impl Storage {
     pub fn new(device_context: &DeviceContext, buffer_manager: &mut BufferManager) -> Self {
+        let gpu_only = vk_mem::AllocationCreateInfo {
+            required_flags: vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            ..Default::default()
+        };
+
         let storage_buffer_recipe = BufferRecipe {
             usage: vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
-            allocation_info: vk_mem::AllocationCreateInfo {
-                required_flags: vk::MemoryPropertyFlags::DEVICE_LOCAL,
-                ..Default::default()
-            },
+            allocation_info: gpu_only.clone(),
+        };
+
+        let uniform_buffer_recipe = BufferRecipe {
+            usage: vk::BufferUsageFlags::UNIFORM_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
+            allocation_info: gpu_only.clone(),
         };
 
         let buffers = Buffers {
@@ -184,6 +273,15 @@ impl Storage {
 
             migrations: buffer_manager
                 .create_buffer::<u32>(&storage_buffer_recipe, TOTAL_CELL_COUNT as u64),
+
+            force_matrix: buffer_manager.create_buffer::<f32>(
+                &storage_buffer_recipe,
+                (PARTICLE_TYPE_AMOUNT * PARTICLE_TYPE_AMOUNT * PARTICLE_POLES * PARTICLE_POLES)
+                    as u64,
+            ),
+
+            poles_offsets: buffer_manager
+                .create_buffer::<Vec2>(&uniform_buffer_recipe, PARTICLE_POLES as u64),
         };
 
         populate(
@@ -191,6 +289,8 @@ impl Storage {
             buffer_manager,
             &buffers.particles_a,
             &buffers.cell_populations_a,
+            &buffers.force_matrix,
+            &buffers.poles_offsets,
         );
 
         let (ping_pong_layout, fixed_layout) = Self::create_set_layouts(device_context);
@@ -214,14 +314,18 @@ impl Storage {
     fn create_set_layouts(
         device_context: &DeviceContext,
     ) -> (vk::DescriptorSetLayout, vk::DescriptorSetLayout) {
-        let storage_buffer_binding = vk::DescriptorSetLayoutBinding::default()
+        let base_storage_buffer_binding = vk::DescriptorSetLayoutBinding::default()
             .descriptor_count(1)
             .descriptor_type(vk::DescriptorType::STORAGE_BUFFER);
+
+        let base_uniform_buffer_binding = vk::DescriptorSetLayoutBinding::default()
+            .descriptor_count(1)
+            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER);
 
         let ping_pong = Self::create_descriptor_set_layout(
             device_context,
             std::array::from_fn::<_, 4, _>(|i| {
-                storage_buffer_binding
+                base_storage_buffer_binding
                     .stage_flags(vk::ShaderStageFlags::COMPUTE | vk::ShaderStageFlags::VERTEX)
                     .binding(i as u32)
             }),
@@ -229,11 +333,17 @@ impl Storage {
 
         let fixed = Self::create_descriptor_set_layout(
             device_context,
-            std::array::from_fn::<_, 2, _>(|i| {
-                storage_buffer_binding
+            [
+                base_storage_buffer_binding
                     .stage_flags(vk::ShaderStageFlags::COMPUTE)
-                    .binding(i as u32)
-            }),
+                    .binding(0),
+                base_storage_buffer_binding
+                    .stage_flags(vk::ShaderStageFlags::COMPUTE)
+                    .binding(1),
+                base_uniform_buffer_binding
+                    .stage_flags(vk::ShaderStageFlags::COMPUTE)
+                    .binding(2),
+            ],
         );
 
         (ping_pong, fixed)
@@ -250,7 +360,7 @@ impl Storage {
         vk::DescriptorSet,
         vk::DescriptorSet,
     ) {
-        let descriptor_pool = Self::create_descriptor_pool(device_context, 3, 10);
+        let descriptor_pool = Self::create_descriptor_pool(device_context, 3, 10, 1);
 
         let [forwards_set, backwards_set, fixed_set] = device_context
             .allocate_descriptor_sets(
@@ -260,30 +370,36 @@ impl Storage {
             .try_into()
             .unwrap();
 
-        Self::write_storage_buffers(
+        use vk::DescriptorType as dt;
+
+        Self::write_buffers_onto_descriptor(
             device_context,
             forwards_set,
             &[
-                &buffers.particles_a,
-                &buffers.cell_populations_a,
-                &buffers.particles_b,
-                &buffers.cell_populations_b,
+                (&buffers.particles_a, dt::STORAGE_BUFFER),
+                (&buffers.cell_populations_a, dt::STORAGE_BUFFER),
+                (&buffers.particles_b, dt::STORAGE_BUFFER),
+                (&buffers.cell_populations_b, dt::STORAGE_BUFFER),
             ],
         );
-        Self::write_storage_buffers(
+        Self::write_buffers_onto_descriptor(
             device_context,
             backwards_set,
             &[
-                &buffers.particles_b,
-                &buffers.cell_populations_b,
-                &buffers.particles_a,
-                &buffers.cell_populations_a,
+                (&buffers.particles_b, dt::STORAGE_BUFFER),
+                (&buffers.cell_populations_b, dt::STORAGE_BUFFER),
+                (&buffers.particles_a, dt::STORAGE_BUFFER),
+                (&buffers.cell_populations_a, dt::STORAGE_BUFFER),
             ],
         );
-        Self::write_storage_buffers(
+        Self::write_buffers_onto_descriptor(
             device_context,
             fixed_set,
-            &[&buffers.migrations],
+            &[
+                (&buffers.migrations, dt::STORAGE_BUFFER),
+                (&buffers.force_matrix, dt::STORAGE_BUFFER),
+                (&buffers.poles_offsets, dt::UNIFORM_BUFFER),
+            ],
         );
 
         (descriptor_pool, forwards_set, backwards_set, fixed_set)
@@ -307,10 +423,16 @@ impl Storage {
         device_context: &DeviceContext,
         max_sets: u32,
         storage_buffer_count: u32,
+        uniform_buffer_count: u32,
     ) -> vk::DescriptorPool {
-        let pool_sizes = [vk::DescriptorPoolSize::default()
-            .ty(vk::DescriptorType::STORAGE_BUFFER)
-            .descriptor_count(storage_buffer_count)];
+        let pool_sizes = [
+            vk::DescriptorPoolSize::default()
+                .ty(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(storage_buffer_count),
+            vk::DescriptorPoolSize::default()
+                .ty(vk::DescriptorType::UNIFORM_BUFFER)
+                .descriptor_count(uniform_buffer_count),
+        ];
 
         unsafe {
             device_context
@@ -325,29 +447,31 @@ impl Storage {
         }
     }
 
-    fn write_storage_buffers(
+    fn write_buffers_onto_descriptor(
         device_context: &DeviceContext,
         descriptor_set: vk::DescriptorSet,
-        buffers: &[&Buffer],
+        buffers: &[(&Buffer, vk::DescriptorType)],
     ) {
         let infos: Vec<_> = buffers
-            .iter()
-            .map(|buffer| {
-                [vk::DescriptorBufferInfo::default()
+            .into_iter()
+            .map(|(buffer, descriptor_type)| {
+                let info = [vk::DescriptorBufferInfo::default()
                     .buffer(buffer.handle)
                     .offset(0)
-                    .range(vk::WHOLE_SIZE)]
+                    .range(vk::WHOLE_SIZE)];
+
+                (info, *descriptor_type)
             })
             .collect();
 
         let writes: Vec<_> = infos
             .iter()
             .enumerate()
-            .map(|(binding, info)| {
+            .map(|(binding, (info, descriptor_type))| {
                 vk::WriteDescriptorSet::default()
                     .dst_set(descriptor_set)
                     .dst_binding(binding as u32)
-                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .descriptor_type(*descriptor_type)
                     .buffer_info(info)
             })
             .collect();

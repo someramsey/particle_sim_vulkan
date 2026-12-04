@@ -1,21 +1,25 @@
 import particle;
+import random_color;
 
 struct PushConstants
 {
     uint cellCapacity;
-    float particleRadius;
+
     float2 cameraPosition;
     float2 worldToClipScale;
+
+    float particleRadius;
+    uint particleTypeAmount;
 };
 
 [[vk::push_constant]]
-PushConstants params;
+ConstantBuffer<PushConstants, ScalarDataLayout> params;
 
 [[vk::binding(0, 0)]]
-StructuredBuffer<Particle> particles;
+StructuredBuffer<Particle, ScalarDataLayout> particles;
 
 [[vk::binding(1, 0)]]
-StructuredBuffer<uint> cellPopulations;
+StructuredBuffer<uint, ScalarDataLayout> cellPopulations;
 
 float2 worldToScreen(float2 worldPosition)
 {
@@ -29,16 +33,13 @@ struct Varyings
     float2 local : TEXCOORD0;
 };
 
+static const float2 QUAD_VERTICES[4] = { float2(-1, -1), float2(1, -1),
+                                         float2(-1, 1), float2(1, 1) };
+
 [shader("vertex")]
 Varyings vertexMain(uint vertexId: SV_VulkanVertexID, uint instanceId: SV_VulkanInstanceID)
 {
-    static const float2 corners[4] = { float2(-1, -1), float2(1, -1),
-                                       float2(-1, 1), float2(1, 1) };
-
     Varyings output;
-
-    output.color = float3(0.5, 0.3, 0.1);
-    output.local = corners[vertexId];
 
     uint cellIndex = instanceId / params.cellCapacity;
     uint slotInCell = instanceId % params.cellCapacity;
@@ -50,10 +51,12 @@ Varyings vertexMain(uint vertexId: SV_VulkanVertexID, uint instanceId: SV_Vulkan
 
     Particle particle = particles[instanceId];
 
-    float2 corner_world_position = particles[instanceId].position + corners[vertexId] * params.particleRadius;
+    float2 corner_world_position = particles[instanceId].position + QUAD_VERTICES[vertexId] * params.particleRadius;
     float2 corner_screen_position = worldToScreen(corner_world_position);
 
     output.pos = float4(corner_screen_position, 0.0, 1.0);
+    output.color = randomColor(particle.type, params.particleTypeAmount);
+    output.local = QUAD_VERTICES[vertexId];
 
     return output;
 }

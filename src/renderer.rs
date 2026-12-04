@@ -5,14 +5,11 @@ use glam::Vec2;
 use vk_mem::Allocator;
 
 use crate::{
-    debug_renderer,
     device_context::DeviceContext,
     frame_slot_carousel::FrameSlotCarousel,
     gui::{EguiFrame, EguiRenderer},
     shader::shader,
-    storage::{
-        CELL_CAPACITY, CELL_SIZE, PARTICLE_VISUAL_SIZE, Storage, TOTAL_CAPACITY, WORLD_SIZE,
-    },
+    storage::{CELL_CAPACITY, PARTICLE_BODY_RADIUS, PARTICLE_TYPE_AMOUNT, Storage, TOTAL_CAPACITY},
     swapchain_context::SwapchainContext,
     time_recorder::TimeRecorder,
 };
@@ -33,9 +30,11 @@ pub const COLOR_RANGE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
 struct GraphicsPushConstants {
     cell_capacity: u32,
 
-    particle_radius: f32,
     camera_position: Vec2,
     world_to_clip_scale: Vec2,
+
+    particle_radius: f32,
+    particle_type_amount: u32,
 }
 
 pub struct Camera {
@@ -313,11 +312,12 @@ impl Renderer {
 
         let push_constants = GraphicsPushConstants {
             cell_capacity: CELL_CAPACITY,
-            particle_radius: PARTICLE_VISUAL_SIZE,
+            particle_radius: PARTICLE_BODY_RADIUS,
             camera_position: self.camera.position,
             world_to_clip_scale: self
                 .camera
                 .world_to_clip_scale(self.swapchain.aspect_ratio()),
+            particle_type_amount: PARTICLE_TYPE_AMOUNT,
         };
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
 

@@ -33,7 +33,12 @@ impl BufferManager {
         let (handle, allocation) =
             unsafe { allocator.create_buffer(&buffer_info, &recipe.allocation_info) }.unwrap();
 
-        Buffer { handle, allocation, size, length }
+        Buffer {
+            handle,
+            allocation,
+            size,
+            length,
+        }
     }
 
     pub fn write_to_buffer_from_slice(&self, buffer: &mut Buffer, data: &[u8]) {

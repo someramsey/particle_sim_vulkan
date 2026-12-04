@@ -3,7 +3,11 @@ use ash::vk;
 use crate::{
     device_context::DeviceContext,
     shader::shader,
-    storage::{CELL_CAPACITY, CELL_SIZE, GRID_LENGTH, INTERACTION_RADIUS, Storage, TOTAL_CAPACITY},
+    storage::{
+        CELL_WIDTH, PARTICLE_BODY_REPULSION_STRENGTH, GRID_CELLS, GRID_WIDTH,
+        PARTICLE_POLES_INTERACTION_RANGE, PARTICLE_BODY_RADIUS, PARTICLE_TYPE_AMOUNT, Storage,
+        TOTAL_CAPACITY,
+    },
     time_recorder::{TimeRecorder, TimestampTicket},
 };
 
@@ -14,10 +18,15 @@ const WORKGROUP_SIZE: u32 = 64;
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct ComputePushConstants {
     deltatime: f32,
-    cell_size: f32,
-    interaction_radius: f32,
-    grid_length: u32,
-    cell_capacity: u32,
+
+    particle_type_amount: u32,
+    particle_radius: f32,
+    poles_interaction_range: f32,
+    center_repulsion_strength: f32,
+
+    cell_width: f32,
+    grid_width: f32,
+    grid_cells: u32,
 }
 
 #[derive(Copy, Clone)]
@@ -153,10 +162,13 @@ impl Processor {
 
         let push_constants = ComputePushConstants {
             deltatime: SIM_DELTATIME,
-            cell_size: CELL_SIZE,
-            interaction_radius: INTERACTION_RADIUS,
-            grid_length: GRID_LENGTH,
-            cell_capacity: CELL_CAPACITY,
+            cell_width: CELL_WIDTH,
+            particle_radius: PARTICLE_BODY_RADIUS,
+            poles_interaction_range: PARTICLE_POLES_INTERACTION_RANGE,
+            grid_cells: GRID_CELLS,
+            particle_type_amount: PARTICLE_TYPE_AMOUNT,
+            center_repulsion_strength: PARTICLE_BODY_REPULSION_STRENGTH,
+            grid_width: GRID_WIDTH,
         };
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
 
@@ -252,7 +264,7 @@ impl Processor {
             );
             device.cmd_dispatch(
                 self.command_buffer,
-                TOTAL_CAPACITY.div_ceil(WORKGROUP_SIZE),
+                 GRID_CELLS * GRID_CELLS,
                 1,
                 1,
             );
