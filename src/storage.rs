@@ -7,15 +7,17 @@ use crate::{
     device_context::DeviceContext,
 };
 
+pub const SIM_DELTATIME: f32 = 1.0 / 60.0;
+
 pub const PARTICLE_TYPE_AMOUNT: u32 = 4;
 pub const PARTICLE_BODY_RADIUS: f32 = 1.0; //in world units
 pub const PARTICLE_BODY_REPULSION_STRENGTH: f32 = 500.0; //natural seperation forces of the cores
-pub const PARTICLE_POLES: u32 = 2; //must match the shader
+pub const PARTICLE_POLES_AMOUNT: u32 = 4; //must match the shader
 pub const PARTICLE_POLES_INTERACTION_RANGE: f32 = 7.0; //should be below cell width
 
 pub const CELL_WIDTH: f32 = PARTICLE_BODY_RADIUS * 12.0;
 pub const CELL_CAPACITY: u32 = 96; //must match the shader
-pub const GRID_CELLS: u32 = 300; //amount of cells for one axis
+pub const GRID_CELLS: u32 = 30; //amount of cells for one axis
 
 pub const GRID_WIDTH: f32 = GRID_CELLS as f32 * CELL_WIDTH;
 pub const TOTAL_CELL_COUNT: u32 = GRID_CELLS * GRID_CELLS;
@@ -23,6 +25,8 @@ pub const TOTAL_CAPACITY: u32 = TOTAL_CELL_COUNT * CELL_CAPACITY;
 const _TOTAL_PARTICLES: u32 = TOTAL_CELL_COUNT * INITIAL_FILL;
 
 const INITIAL_FILL: u32 = 10;
+const FORCE_MATRIX_SIZE: u32 =
+    PARTICLE_TYPE_AMOUNT * PARTICLE_TYPE_AMOUNT * PARTICLE_POLES_AMOUNT * PARTICLE_POLES_AMOUNT;
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
@@ -65,37 +69,33 @@ fn populate(
     }
 
     let force_matrix = {
-        let mut matrix: Vec<f32> = vec![
-            0.0;
-            (PARTICLE_TYPE_AMOUNT * PARTICLE_TYPE_AMOUNT * PARTICLE_POLES * PARTICLE_POLES)
-                as usize
-        ];
+        let mut matrix: Vec<f32> = vec![0.0; FORCE_MATRIX_SIZE as usize];
 
         let mut attraction = |type_a, pole_a, type_b, pole_b, strength| {
-            matrix[(((type_a * PARTICLE_TYPE_AMOUNT + type_b) * PARTICLE_POLES + pole_a)
-                * PARTICLE_POLES
+            matrix[(((type_a * PARTICLE_TYPE_AMOUNT + type_b) * PARTICLE_POLES_AMOUNT + pole_a)
+                * PARTICLE_POLES_AMOUNT
                 + pole_b) as usize] = strength;
-            matrix[(((type_b * PARTICLE_TYPE_AMOUNT + type_a) * PARTICLE_POLES + pole_b)
-                * PARTICLE_POLES
+            matrix[(((type_b * PARTICLE_TYPE_AMOUNT + type_a) * PARTICLE_POLES_AMOUNT + pole_b)
+                * PARTICLE_POLES_AMOUNT
                 + pole_a) as usize] = strength;
         };
 
         attraction(0, 0, 0, 0, -9.0);
-        attraction(0, 0, 0, 1, -9.0);
-        attraction(0, 1, 0, 1, -9.0);
+        attraction(0, 0, 0, 2, -9.0);
+        attraction(0, 2, 0, 2, -9.0);
 
         attraction(1, 0, 1, 0, -9.0);
-        attraction(1, 0, 1, 1, -9.0);
-        attraction(1, 1, 1, 1, -9.0);
+        attraction(1, 0, 1, 2, -9.0);
+        attraction(1, 2, 1, 2, -9.0);
 
-        attraction(0, 0, 1, 1, 12.0);
-        attraction(0, 1, 1, 0, 12.0);
+        attraction(0, 0, 1, 2, 12.0);
+        attraction(0, 2, 1, 0, 12.0);
 
         matrix
     };
 
-    let pole_offsets: [Vec2; PARTICLE_POLES as usize] = std::array::from_fn(|k| {
-        let angle = std::f32::consts::TAU * k as f32 / PARTICLE_POLES as f32;
+    let pole_offsets: [Vec2; PARTICLE_POLES_AMOUNT as usize] = std::array::from_fn(|k| {
+        let angle = std::f32::consts::TAU * k as f32 / PARTICLE_POLES_AMOUNT as f32;
         Vec2::from_angle(angle) * PARTICLE_BODY_RADIUS
     });
 
@@ -274,14 +274,11 @@ impl Storage {
             migrations: buffer_manager
                 .create_buffer::<u32>(&storage_buffer_recipe, TOTAL_CELL_COUNT as u64),
 
-            force_matrix: buffer_manager.create_buffer::<f32>(
-                &storage_buffer_recipe,
-                (PARTICLE_TYPE_AMOUNT * PARTICLE_TYPE_AMOUNT * PARTICLE_POLES * PARTICLE_POLES)
-                    as u64,
-            ),
+            force_matrix: buffer_manager
+                .create_buffer::<f32>(&storage_buffer_recipe, FORCE_MATRIX_SIZE as u64),
 
             poles_offsets: buffer_manager
-                .create_buffer::<Vec2>(&uniform_buffer_recipe, PARTICLE_POLES as u64),
+                .create_buffer::<Vec2>(&uniform_buffer_recipe, PARTICLE_POLES_AMOUNT as u64),
         };
 
         populate(
@@ -341,7 +338,7 @@ impl Storage {
                     .stage_flags(vk::ShaderStageFlags::COMPUTE)
                     .binding(1),
                 base_uniform_buffer_binding
-                    .stage_flags(vk::ShaderStageFlags::COMPUTE)
+                    .stage_flags(vk::ShaderStageFlags::COMPUTE | vk::ShaderStageFlags::FRAGMENT)
                     .binding(2),
             ],
         );

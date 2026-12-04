@@ -4,15 +4,12 @@ use crate::{
     device_context::DeviceContext,
     shader::shader,
     storage::{
-        CELL_WIDTH, PARTICLE_BODY_REPULSION_STRENGTH, GRID_CELLS, GRID_WIDTH,
-        PARTICLE_POLES_INTERACTION_RANGE, PARTICLE_BODY_RADIUS, PARTICLE_TYPE_AMOUNT, Storage,
-        TOTAL_CAPACITY,
+        CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS, PARTICLE_BODY_REPULSION_STRENGTH,
+        PARTICLE_POLES_AMOUNT, PARTICLE_POLES_INTERACTION_RANGE, PARTICLE_TYPE_AMOUNT,
+        SIM_DELTATIME, Storage,
     },
     time_recorder::{TimeRecorder, TimestampTicket},
 };
-
-const SIM_DELTATIME: f32 = 1.0 / 60.0;
-const WORKGROUP_SIZE: u32 = 64;
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -20,6 +17,8 @@ struct ComputePushConstants {
     deltatime: f32,
 
     particle_type_amount: u32,
+    particle_pole_amount: u32,
+
     particle_radius: f32,
     poles_interaction_range: f32,
     center_repulsion_strength: f32,
@@ -167,6 +166,7 @@ impl Processor {
             poles_interaction_range: PARTICLE_POLES_INTERACTION_RANGE,
             grid_cells: GRID_CELLS,
             particle_type_amount: PARTICLE_TYPE_AMOUNT,
+            particle_pole_amount: PARTICLE_POLES_AMOUNT,
             center_repulsion_strength: PARTICLE_BODY_REPULSION_STRENGTH,
             grid_width: GRID_WIDTH,
         };
@@ -262,12 +262,7 @@ impl Processor {
                 0,
                 push_constants_bytes,
             );
-            device.cmd_dispatch(
-                self.command_buffer,
-                 GRID_CELLS * GRID_CELLS,
-                1,
-                1,
-            );
+            device.cmd_dispatch(self.command_buffer, GRID_CELLS * GRID_CELLS, 1, 1);
 
             self.time_recorder.mark_end_time(
                 device_context,

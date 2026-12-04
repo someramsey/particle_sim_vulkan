@@ -1,20 +1,20 @@
 import particle;
+import utils.math;
 
 static const float DAMPING = 0.995;
 static const float PARTICLE_MASS = 1.0;
 static const float MOMENT_OF_INERTIA = 0.5;
 static const float CENTER_REPULSION_RADIUS_IN_PARTICLE_RADII = 2;
 static const float CELL_INNER_FRACTION = 0.999;
-static const uint PARTICLE_POLES = 2; // must match cpu
 static const uint CELL_CAPACITY = 96; // must match cpu
-static const float PI = 3.14159265;
-static const float TWO_PI = 6.28318531;
 
 struct PushConstants
 {
     float deltaTime;
 
     uint particleTypeAmount;
+    uint particlePoleAmount;
+
     float particleBodyRadius;
     float particlePolesInteractionRange;
     float bodyRepulsionStrength;
@@ -41,7 +41,7 @@ RWStructuredBuffer<uint, ScalarDataLayout> cellMigrations;
 [[vk::binding(1, 0)]]
 RWStructuredBuffer<float, ScalarDataLayout> poleInteractionForceMatrix;
 [[vk::binding(2, 0)]]
-ConstantBuffer<float2[PARTICLE_POLES], ScalarDataLayout> poleOffsets;
+ConstantBuffer<float2[MAX_PARTICLE_POLES], ScalarDataLayout> poleOffsets;
 
 struct ForceAndTorque
 {
@@ -56,33 +56,13 @@ struct ForceAndTorque
     }
 };
 
-typealias PoleOffsets = float2[PARTICLE_POLES];
+typealias PoleOffsets = float2[MAX_PARTICLE_POLES];
 
 struct WrappedCell
 {
     int2 coordinate;
     float2 seamShift;
 };
-
-float2 rotate(float2 v, float sine, float cosine)
-{
-    return float2(cosine * v.x - sine * v.y, sine * v.x + cosine * v.y);
-}
-
-float cross2D(float2 a, float2 b)
-{
-    return a.x * b.y - a.y * b.x;
-}
-
-float wrapPeriodic(float value, float period)
-{
-    return value - period * floor(value / period);
-}
-
-float wrapAngle(float angle)
-{
-    return wrapPeriodic(angle + PI, TWO_PI) - PI;
-}
 
 float2 wrapWorldPosition(float2 worldPosition)
 {
@@ -141,8 +121,8 @@ uint queryPopulationOfCell(uint cellIndex)
 
 float queryPoleInteractionStrength(uint typeA, uint typeB, uint poleA, uint poleB)
 {
-    const uint poleAStride = PARTICLE_POLES; // aligned by poleB variants
-    const uint typeBStride = PARTICLE_POLES * poleAStride;
+    const uint poleAStride = MAX_PARTICLE_POLES; // aligned by poleB variants
+    const uint typeBStride = MAX_PARTICLE_POLES * poleAStride;
     const uint typeAStride = params.particleTypeAmount * typeBStride;
 
     uint typeAOffset = typeA * typeAStride;
@@ -161,9 +141,8 @@ PoleOffsets generatePoleWorldOffsets(float rotation)
 
     PoleOffsets worldOffsets;
 
-    [unroll]
-    for (uint pole = 0; pole < PARTICLE_POLES; pole++)
-        worldOffsets[pole] = rotate(poleOffsets[pole], sine, cosine);
+    for (uint pole = 0; pole < params.particlePoleAmount; pole++)
+        worldOffsets[pole] = rotateFloat2(poleOffsets[pole], sine, cosine);
 
     return worldOffsets;
 }
@@ -200,7 +179,7 @@ float2 polePull(float2 ownPole, float2 otherPole, float strength)
         return (delta / distance) * (strength * closeness);
 }
 
-ForceAndTorque interactionWith(Particle self, PoleOffsets selfPoleOffsets, Particle other, float2 otherCenter)
+ForceAndTorque handleInteractionWithParticle(Particle self, PoleOffsets selfPoleOffsets, Particle other, float2 otherCenter)
 {
     ForceAndTorque result = ForceAndTorque();
     float range = maxInteractionRange();
@@ -214,14 +193,12 @@ ForceAndTorque interactionWith(Particle self, PoleOffsets selfPoleOffsets, Parti
 
     PoleOffsets otherPoleOffsets = generatePoleWorldOffsets(other.rotation);
 
-    [unroll]
-    for (uint ownPole = 0; ownPole < PARTICLE_POLES; ownPole++)
+    for (uint ownPole = 0; ownPole < params.particlePoleAmount; ownPole++)
     {
         float2 ownPoleOffset = selfPoleOffsets[ownPole];
         float2 ownPolePosition = self.position + ownPoleOffset;
 
-        [unroll]
-        for (uint otherPole = 0; otherPole < PARTICLE_POLES; otherPole++)
+        for (uint otherPole = 0; otherPole < params.particlePoleAmount; otherPole++)
         {
             float2 otherPolePosition = otherCenter + otherPoleOffsets[otherPole];
             float strength = queryPoleInteractionStrength(self.type, other.type, ownPole, otherPole);
@@ -266,7 +243,7 @@ WrappedCell wrapCell(int2 cell)
     return wrapped;
 }
 
-ForceAndTorque interactionWithCell(uint selfSlot, Particle self, PoleOffsets selfPoleOffsets, WrappedCell cell)
+ForceAndTorque handleInteractionsWithinCell(uint selfSlot, Particle self, PoleOffsets selfPoleOffsets, WrappedCell cell)
 {
     ForceAndTorque total = ForceAndTorque();
 
@@ -280,7 +257,7 @@ ForceAndTorque interactionWithCell(uint selfSlot, Particle self, PoleOffsets sel
             continue;
 
         Particle other = particlesInput[otherSlot];
-        ForceAndTorque interactionForce = interactionWith(self, selfPoleOffsets, other, other.position + cell.seamShift);
+        ForceAndTorque interactionForce = handleInteractionWithParticle(self, selfPoleOffsets, other, other.position + cell.seamShift);
         total.accumulate(interactionForce);
     }
     return total;
@@ -313,7 +290,7 @@ ForceAndTorque gatherForces(uint absoluteSlot, Particle self, int2 ownCellCoordi
                 continue;
 
             WrappedCell neighbour = wrapCell(ownCellCoordinate + offset);
-            total.accumulate(interactionWithCell(absoluteSlot, self, selfPoleOffsets, neighbour));
+            total.accumulate(handleInteractionsWithinCell(absoluteSlot, self, selfPoleOffsets, neighbour));
         }
     }
 

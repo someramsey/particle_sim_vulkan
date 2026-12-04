@@ -122,8 +122,12 @@ impl Simulation {
             Direction::Backward => self.storage.forwards_set,
         };
 
-        self.renderer
-            .step(&self.device_context, opposite_particles_set, egui_frame);
+        self.renderer.step(
+            &self.device_context,
+            opposite_particles_set,
+            self.storage.fixed_set,
+            egui_frame,
+        );
     }
 
     pub fn zoom(&mut self, mouse_position: Vec2, delta: f32) {

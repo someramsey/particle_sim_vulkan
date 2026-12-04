@@ -9,7 +9,10 @@ use crate::{
     frame_slot_carousel::FrameSlotCarousel,
     gui::{EguiFrame, EguiRenderer},
     shader::shader,
-    storage::{CELL_CAPACITY, PARTICLE_BODY_RADIUS, PARTICLE_TYPE_AMOUNT, Storage, TOTAL_CAPACITY},
+    storage::{
+        CELL_CAPACITY, PARTICLE_BODY_RADIUS, PARTICLE_POLES_AMOUNT, PARTICLE_TYPE_AMOUNT, Storage,
+        TOTAL_CAPACITY,
+    },
     swapchain_context::SwapchainContext,
     time_recorder::TimeRecorder,
 };
@@ -34,7 +37,9 @@ struct GraphicsPushConstants {
     world_to_clip_scale: Vec2,
 
     particle_radius: f32,
+
     particle_type_amount: u32,
+    particle_pole_amount: u32,
 }
 
 pub struct Camera {
@@ -118,9 +123,12 @@ impl Renderer {
     ) -> (vk::Pipeline, vk::PipelineLayout) {
         let device = &device_context.logical_device;
 
-        let set_layouts = [particle_storage.ping_pong_layout];
+        let set_layouts = [
+            particle_storage.fixed_layout,
+            particle_storage.ping_pong_layout,
+        ];
         let push_ranges = [vk::PushConstantRange::default()
-            .stage_flags(vk::ShaderStageFlags::VERTEX)
+            .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)
             .offset(0)
             .size(size_of::<GraphicsPushConstants>() as u32)];
 
@@ -229,6 +237,7 @@ impl Renderer {
         &mut self,
         device_context: &DeviceContext,
         particle_set: vk::DescriptorSet,
+        fixed_set: vk::DescriptorSet,
         egui_frame: EguiFrame,
     ) {
         let current_frame_slot = self.frame_slot_carousel.get_next_slot();
@@ -318,6 +327,7 @@ impl Renderer {
                 .camera
                 .world_to_clip_scale(self.swapchain.aspect_ratio()),
             particle_type_amount: PARTICLE_TYPE_AMOUNT,
+            particle_pole_amount: PARTICLE_POLES_AMOUNT,
         };
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
 
@@ -336,13 +346,13 @@ impl Renderer {
                 vk::PipelineBindPoint::GRAPHICS,
                 self.pipeline_layout,
                 0,
-                &[particle_set],
+                &[fixed_set, particle_set],
                 &[],
             );
             device.cmd_push_constants(
                 current_frame_slot.command_buffer,
                 self.pipeline_layout,
-                vk::ShaderStageFlags::VERTEX,
+                vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
                 0,
                 push_constants_bytes,
             );
