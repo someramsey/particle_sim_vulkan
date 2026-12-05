@@ -6,9 +6,11 @@ use winit::{event::WindowEvent, window::Window};
 use crate::simulation::Simulation;
 
 enum ToolSelection {
+    Grab,
     Repel,
     Attract,
 }
+
 pub struct Gui {
     window: Rc<Window>,
     context: egui::Context,
@@ -20,6 +22,7 @@ impl Gui {
     pub fn new(window: Rc<Window>) -> Self {
         let context = egui::Context::default();
 
+        context.set_theme(egui::Theme::Dark);
         egui_extras::install_image_loaders(&context);
 
         let egui_state: egui_winit::State = egui_winit::State::new(
@@ -35,7 +38,7 @@ impl Gui {
             window,
             context,
             egui_state,
-            tool_selection: ToolSelection::Repel,
+            tool_selection: ToolSelection::Grab,
         }
     }
 
@@ -118,6 +121,21 @@ impl Gui {
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.vertical(|ui| {
+                        ui.spacing_mut().button_padding = egui::vec2(4.0, 4.0);
+
+                        if ui
+                            .add(
+                                egui::Button::image(
+                                    egui::Image::new(egui::include_image!("../assets/grab.svg"))
+                                        .fit_to_exact_size(egui::vec2(24.0, 24.0)),
+                                )
+                                .selected(matches!(self.tool_selection, ToolSelection::Grab)),
+                            )
+                            .clicked()
+                        {
+                            self.tool_selection = ToolSelection::Grab;
+                        }
+
                         if ui
                             .add(
                                 egui::Button::image(
@@ -130,6 +148,7 @@ impl Gui {
                         {
                             self.tool_selection = ToolSelection::Attract;
                         }
+
                         if ui
                             .add(
                                 egui::Button::image(
