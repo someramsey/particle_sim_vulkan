@@ -134,7 +134,7 @@ impl ApplicationHandler for App {
 
             WindowEvent::MouseInput {
                 state: element_state,
-                button: winit::event::MouseButton::Left,
+                button: winit::event::MouseButton::Right,
                 ..
             } => match element_state {
                 winit::event::ElementState::Pressed => app_state.panning = !egui_consumed,
