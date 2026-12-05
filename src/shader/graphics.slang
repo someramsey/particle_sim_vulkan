@@ -5,7 +5,7 @@ import utils.math;
 static const float2 QUAD_VERTICES[4] = { float2(-1, -1), float2(1, -1),
                                          float2(-1, 1), float2(1, 1) };
 
-static const float3 POLE_COLOR = float3(0.5, 0.5, 0.5);
+static const float POLE_SHADE = 0.4;
 static const float POLE_RADIUS = 0.1; // in local space
 
 struct PushConstants
@@ -78,21 +78,20 @@ float4 fragmentMain(Varyings varyings) : SV_Target
     if (dot(varyings.local, varyings.local) > 1.0)
         discard;
 
-    float3 color = varyings.color;
     float sine = varyings.rotationSinCos.x;
     float cosine = varyings.rotationSinCos.y;
 
+    float2 localWorld = rotateFloat2(varyings.local * params.particleRadius, -sine, cosine);
+    float poleRadius = POLE_RADIUS * params.particleRadius;
+
+    float shade = 1.0;
+
     for (uint pole = 0; pole < params.particlePoleAmount; pole++)
     {
-        float2 poleLocal = rotateFloat2(poleOffsets[pole], sine, cosine) / params.particleRadius;
-        float2 delta = varyings.local - poleLocal;
-
-        if (dot(delta, delta) < POLE_RADIUS * POLE_RADIUS)
-        {
-            color = color * POLE_COLOR;
-            break;
-        }
+        float2 delta = localWorld - poleOffsets[pole];
+        float hit = step(dot(delta, delta), poleRadius * poleRadius);
+        shade = lerp(shade, POLE_SHADE, hit);
     }
 
-    return float4(color, 1.0);
+    return float4(varyings.color * shade, 1.0);
 }

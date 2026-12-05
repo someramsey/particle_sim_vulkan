@@ -11,9 +11,13 @@ pub const SIM_DELTATIME: f32 = 1.0 / 60.0;
 
 pub const PARTICLE_TYPE_AMOUNT: u32 = 4;
 pub const PARTICLE_BODY_RADIUS: f32 = 1.0; //in world units
-pub const PARTICLE_BODY_REPULSION_STRENGTH: f32 = 500.0; //natural seperation forces of the cores
+pub const PARTICLE_BODY_REPULSION_STRENGTH: f32 = 100.0;
+pub const PARTICLE_BODY_REPULSION_INNER_RANGE: f32 = PARTICLE_BODY_RADIUS - 0.05;
+pub const PARTICLE_BODY_REPULSION_OUTER_RANGE: f32 = 2.0 * PARTICLE_BODY_RADIUS;
+
 pub const PARTICLE_POLES_AMOUNT: u32 = 4; //must match the shader
-pub const PARTICLE_POLES_INTERACTION_RANGE: f32 = 7.0; //should be below cell width
+pub const PARTICLE_POLES_FORCE_OUTER_RANGE: f32 = 7.0; //should be below cell width
+pub const PARTICLE_POLES_FORCE_INNER_RANGE: f32 = 0.07;
 
 pub const CELL_WIDTH: f32 = PARTICLE_BODY_RADIUS * 12.0;
 pub const CELL_CAPACITY: u32 = 96; //must match the shader
@@ -24,7 +28,7 @@ pub const TOTAL_CELL_COUNT: u32 = GRID_CELLS * GRID_CELLS;
 pub const TOTAL_CAPACITY: u32 = TOTAL_CELL_COUNT * CELL_CAPACITY;
 const _TOTAL_PARTICLES: u32 = TOTAL_CELL_COUNT * INITIAL_FILL;
 
-const INITIAL_FILL: u32 = 10;
+const INITIAL_FILL: u32 = 15;
 const FORCE_MATRIX_SIZE: u32 =
     PARTICLE_TYPE_AMOUNT * PARTICLE_TYPE_AMOUNT * PARTICLE_POLES_AMOUNT * PARTICLE_POLES_AMOUNT;
 
@@ -88,8 +92,8 @@ fn populate(
         attraction(1, 0, 1, 2, -9.0);
         attraction(1, 2, 1, 2, -9.0);
 
-        attraction(0, 0, 1, 2, 12.0);
-        attraction(0, 2, 1, 0, 12.0);
+        attraction(0, 0, 1, 2, 20.0);
+        attraction(0, 2, 1, 0, 20.0);
 
         matrix
     };

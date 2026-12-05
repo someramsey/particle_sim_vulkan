@@ -4,7 +4,6 @@ import utils.math;
 static const float DAMPING = 0.995;
 static const float PARTICLE_MASS = 1.0;
 static const float MOMENT_OF_INERTIA = 0.5;
-static const float CENTER_REPULSION_RADIUS_IN_PARTICLE_RADII = 2;
 static const float CELL_INNER_FRACTION = 0.999;
 static const uint CELL_CAPACITY = 96; // must match cpu
 
@@ -15,9 +14,14 @@ struct PushConstants
     uint particleTypeAmount;
     uint particlePoleAmount;
 
-    float particleBodyRadius;
-    float particlePolesInteractionRange;
+    float poleForcesOuterRange;
+    float poleForcesInnerRange;
+
+    float bodyRadius;
     float bodyRepulsionStrength;
+    float bodyRepulsionFalloffScale;  // 1 / (maxreach^2 − minreach^2)
+    float bodyRepulsionFalloffOffset; // maxreach^2 * bodyRepulsionFalloffScale
+    // despite how much i despise aligned comments my formatter is more stubborn than me..
 
     float cellWidth;
     float gridWidth;
@@ -73,12 +77,7 @@ float2 wrapWorldPosition(float2 worldPosition)
 
 float maxInteractionRange()
 {
-    return params.particlePolesInteractionRange + 2.0 * params.particleBodyRadius;
-}
-
-float centerRepulsionRadius()
-{
-    return CENTER_REPULSION_RADIUS_IN_PARTICLE_RADII * params.particleBodyRadius;
+    return params.poleForcesOuterRange + 2.0 * params.bodyRadius;
 }
 
 uint cellIndexOfSlot(uint slotIndex)
@@ -147,36 +146,37 @@ PoleOffsets generatePoleWorldOffsets(float rotation)
     return worldOffsets;
 }
 
-float2 centerRepulsion(float2 selfToOther)
+float2 handleBodyRepulsion(float2 selfToOther)
 {
-    float radius = centerRepulsionRadius();
     float distanceSq = dot(selfToOther, selfToOther);
-    if (distanceSq <= 0.0 || distanceSq >= radius * radius)
-        return float2(0.0);
-
-    float distance = sqrt(distanceSq);
-    float closeness = 1.0 - distance / radius;
-    return -(selfToOther / distance) * (params.bodyRepulsionStrength * closeness);
+    float falloff = saturate(params.bodyRepulsionFalloffOffset - distanceSq * params.bodyRepulsionFalloffScale);
+    return -params.bodyRepulsionStrength * falloff * selfToOther;
 }
 
-float2 polePull(float2 ownPole, float2 otherPole, float strength)
+float2 handlePoleForces(float2 ownPole, float2 otherPole, float strength)
 {
     float2 delta = otherPole - ownPole;
     float distanceSq = dot(delta, delta);
-    float reach = params.particlePolesInteractionRange;
-    if (distanceSq >= reach * reach)
+    float reach = params.poleForcesOuterRange;
+
+    if (distanceSq >= reach * reach || distanceSq <= 0.0)
         return float2(0.0);
 
     float distance = sqrt(distanceSq);
+    float2 direction = delta / distance;
     float closeness = 1.0 - distance / reach;
 
-    if (distanceSq <= 0.0)
-        return float2(0.0);
-
     if (strength >= 0.0)
-        return delta * (strength * closeness * closeness);
+    {
+        float innerFade = saturate(distance / params.poleForcesInnerRange);
+        float outerFade = closeness * closeness;
+
+        return direction * (strength * outerFade * innerFade);
+    }
     else
-        return (delta / distance) * (strength * closeness);
+    {
+        return direction * strength * closeness;
+    }
 }
 
 ForceAndTorque handleInteractionWithParticle(Particle self, PoleOffsets selfPoleOffsets, Particle other, float2 otherCenter)
@@ -189,7 +189,7 @@ ForceAndTorque handleInteractionWithParticle(Particle self, PoleOffsets selfPole
     if (dot(selfToOther, selfToOther) >= range * range)
         return result;
 
-    result.force += centerRepulsion(selfToOther);
+    result.force += handleBodyRepulsion(selfToOther);
 
     PoleOffsets otherPoleOffsets = generatePoleWorldOffsets(other.rotation);
 
@@ -203,7 +203,7 @@ ForceAndTorque handleInteractionWithParticle(Particle self, PoleOffsets selfPole
             float2 otherPolePosition = otherCenter + otherPoleOffsets[otherPole];
             float strength = queryPoleInteractionStrength(self.type, other.type, ownPole, otherPole);
 
-            float2 pull = polePull(ownPolePosition, otherPolePosition, strength);
+            float2 pull = handlePoleForces(ownPolePosition, otherPolePosition, strength);
             result.force += pull;
             result.torque += cross2D(ownPoleOffset, pull);
         }

@@ -4,9 +4,10 @@ use crate::{
     device_context::DeviceContext,
     shader::shader,
     storage::{
-        CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS, PARTICLE_BODY_REPULSION_STRENGTH,
-        PARTICLE_POLES_AMOUNT, PARTICLE_POLES_INTERACTION_RANGE, PARTICLE_TYPE_AMOUNT,
-        SIM_DELTATIME, Storage,
+        CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS,
+        PARTICLE_BODY_REPULSION_INNER_RANGE, PARTICLE_BODY_REPULSION_OUTER_RANGE,
+        PARTICLE_BODY_REPULSION_STRENGTH, PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE,
+        PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Storage,
     },
     time_recorder::{TimeRecorder, TimestampTicket},
 };
@@ -19,9 +20,12 @@ struct ComputePushConstants {
     particle_type_amount: u32,
     particle_pole_amount: u32,
 
-    particle_radius: f32,
-    poles_interaction_range: f32,
-    center_repulsion_strength: f32,
+    pole_forces_outer_range: f32,
+    pole_forces_inner_range: f32,
+    body_radius: f32,
+    body_repulsion_strength: f32,
+    body_repulsion_falloff_scale: f32,
+    body_repulsion_falloff_offset: f32,
 
     cell_width: f32,
     grid_width: f32,
@@ -159,16 +163,31 @@ impl Processor {
         self.time_recorder
             .record(device_context, self.timestamp_ticket);
 
+        const BODY_REPULSION_FALLOFF_SCALE: f32 = 1.0
+            / ((PARTICLE_BODY_REPULSION_OUTER_RANGE * PARTICLE_BODY_REPULSION_OUTER_RANGE)
+                - (PARTICLE_BODY_REPULSION_INNER_RANGE * PARTICLE_BODY_REPULSION_INNER_RANGE));
+
+        const BODY_REPULSION_FALLOFF_OFFSET: f32 = (PARTICLE_BODY_REPULSION_OUTER_RANGE
+            * PARTICLE_BODY_REPULSION_OUTER_RANGE)
+            * BODY_REPULSION_FALLOFF_SCALE;
+
         let push_constants = ComputePushConstants {
             deltatime: SIM_DELTATIME,
-            cell_width: CELL_WIDTH,
-            particle_radius: PARTICLE_BODY_RADIUS,
-            poles_interaction_range: PARTICLE_POLES_INTERACTION_RANGE,
-            grid_cells: GRID_CELLS,
+
             particle_type_amount: PARTICLE_TYPE_AMOUNT,
             particle_pole_amount: PARTICLE_POLES_AMOUNT,
-            center_repulsion_strength: PARTICLE_BODY_REPULSION_STRENGTH,
+
+            pole_forces_outer_range: PARTICLE_POLES_FORCE_OUTER_RANGE,
+
+            pole_forces_inner_range: PARTICLE_POLES_FORCE_INNER_RANGE,
+
+            body_radius: PARTICLE_BODY_RADIUS,
+            body_repulsion_strength: PARTICLE_BODY_REPULSION_STRENGTH,
+            body_repulsion_falloff_scale: BODY_REPULSION_FALLOFF_SCALE,
+            body_repulsion_falloff_offset: BODY_REPULSION_FALLOFF_OFFSET,
+            cell_width: CELL_WIDTH,
             grid_width: GRID_WIDTH,
+            grid_cells: GRID_CELLS,
         };
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
 
