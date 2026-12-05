@@ -5,15 +5,23 @@ use winit::{event::WindowEvent, window::Window};
 
 use crate::simulation::Simulation;
 
+enum ToolSelection {
+    Repel,
+    Attract,
+}
 pub struct Gui {
     window: Rc<Window>,
     context: egui::Context,
     egui_state: egui_winit::State,
+    tool_selection: ToolSelection,
 }
 
 impl Gui {
     pub fn new(window: Rc<Window>) -> Self {
         let context = egui::Context::default();
+
+        egui_extras::install_image_loaders(&context);
+
         let egui_state: egui_winit::State = egui_winit::State::new(
             context.clone(),
             context.viewport_id(),
@@ -27,13 +35,14 @@ impl Gui {
             window,
             context,
             egui_state,
+            tool_selection: ToolSelection::Repel,
         }
     }
 
     pub fn run(&mut self, simulation: &mut Simulation) {
         let input = self.egui_state.take_egui_input(&self.window);
-
-        let output = self.context.run(input, |ctx| self.build(ctx, simulation));
+        let context = self.context.clone();
+        let output = context.run(input, |ctx| self.build(ctx, simulation));
 
         self.egui_state
             .handle_platform_output(&self.window, output.platform_output);
@@ -57,7 +66,7 @@ impl Gui {
         self.egui_state.on_window_event(&self.window, event)
     }
 
-    fn build(&self, ctx: &egui::Context, simulation: &mut Simulation) {
+    fn build(&mut self, ctx: &egui::Context, simulation: &mut Simulation) {
         egui::Window::new("Debug").show(ctx, |ui| {
             let physics_ms = simulation.processor.time_recorder.average();
             let render_ms = simulation.renderer.time_recorder.average();
@@ -99,6 +108,39 @@ impl Gui {
                             .clicked()
                         {
                             simulation.step();
+                        }
+                    });
+                });
+            });
+
+        egui::Area::new(egui::Id::new("tools_tray"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, [-10.0, -10.0])
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::image(
+                                    egui::Image::new(egui::include_image!("../assets/attract.svg"))
+                                        .fit_to_exact_size(egui::vec2(24.0, 24.0)),
+                                )
+                                .selected(matches!(self.tool_selection, ToolSelection::Attract)),
+                            )
+                            .clicked()
+                        {
+                            self.tool_selection = ToolSelection::Attract;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::image(
+                                    egui::Image::new(egui::include_image!("../assets/repell.svg"))
+                                        .fit_to_exact_size(egui::vec2(24.0, 24.0)),
+                                )
+                                .selected(matches!(self.tool_selection, ToolSelection::Repel)),
+                            )
+                            .clicked()
+                        {
+                            self.tool_selection = ToolSelection::Repel;
                         }
                     });
                 });
