@@ -10,18 +10,18 @@ use crate::{
 pub const SIM_DELTATIME: f32 = 1.0 / 60.0;
 
 pub const PARTICLE_TYPE_AMOUNT: u32 = 4;
-pub const PARTICLE_BODY_RADIUS: f32 = 1.0; //in world units
+pub const PARTICLE_BODY_RADIUS: f32 = 1.0;
 pub const PARTICLE_BODY_REPULSION_STRENGTH: f32 = 100.0;
 pub const PARTICLE_BODY_REPULSION_INNER_RANGE: f32 = PARTICLE_BODY_RADIUS - 0.05;
 pub const PARTICLE_BODY_REPULSION_OUTER_RANGE: f32 = 2.0 * PARTICLE_BODY_RADIUS;
 
-pub const PARTICLE_POLES_AMOUNT: u32 = 4; //must match the shader
-pub const PARTICLE_POLES_FORCE_OUTER_RANGE: f32 = 7.0; //should be below cell width
+pub const PARTICLE_POLES_AMOUNT: u32 = 4; //sync with shader
+pub const PARTICLE_POLES_FORCE_OUTER_RANGE: f32 = 7.0; //keep below cell width
 pub const PARTICLE_POLES_FORCE_INNER_RANGE: f32 = 0.07;
 
 pub const CELL_WIDTH: f32 = PARTICLE_BODY_RADIUS * 12.0;
-pub const CELL_CAPACITY: u32 = 96; //must match the shader
-pub const GRID_CELLS: u32 = 30; //amount of cells for one axis
+pub const CELL_CAPACITY: u32 = 96; //sync with shader
+pub const GRID_CELLS: u32 = 30;
 
 pub const GRID_WIDTH: f32 = GRID_CELLS as f32 * CELL_WIDTH;
 pub const TOTAL_CELL_COUNT: u32 = GRID_CELLS * GRID_CELLS;
