@@ -17,8 +17,9 @@ use std::rc::Rc;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
-    event::WindowEvent,
+    event::{ElementState, KeyEvent, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    keyboard::{KeyCode, PhysicalKey},
     raw_window_handle::{HasDisplayHandle, HasWindowHandle},
     window::{Window, WindowButtons, WindowId},
 };
@@ -111,7 +112,7 @@ impl ApplicationHandler for App {
                     let delta = match delta {
                         winit::event::MouseScrollDelta::LineDelta(_, y) => 1.0 + y * 0.1,
                         winit::event::MouseScrollDelta::PixelDelta(pos) => {
-                            1.0 + (pos.y as f32) * 0.001
+                            1.0 + (pos.y as f32) * 0.001 //TODO: calculate with pixel ratio
                         }
                     };
 
@@ -140,6 +141,18 @@ impl ApplicationHandler for App {
                 winit::event::ElementState::Pressed => app_state.panning = !egui_consumed,
                 winit::event::ElementState::Released => app_state.panning = false,
             },
+
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key: PhysicalKey::Code(KeyCode::Space),
+                        state: ElementState::Pressed,
+                        ..
+                    },
+                ..
+            } => {
+                app_state.simulation.running = !app_state.simulation.running;
+            }
 
             _ => {}
         }
