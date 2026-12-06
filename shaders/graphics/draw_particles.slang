@@ -1,6 +1,7 @@
-import particle;
-import utils.random_color;
-import utils.math;
+import "../particle";
+import "../utils/random_color";
+import "../utils/math";
+import "./camera_projection";
 
 static const float2 QUAD_VERTICES[4] = { float2(-1, -1), float2(1, -1),
                                          float2(-1, 1), float2(1, 1) };
@@ -12,8 +13,7 @@ struct PushConstants
 {
     uint cellCapacity;
 
-    float2 cameraPosition;
-    float2 worldToClipScale;
+    CameraProjection camera;
 
     float particleRadius;
 
@@ -41,11 +41,6 @@ StructuredBuffer<uint, ScalarDataLayout> cellPopulations;
 [[vk::binding(2, 0)]]
 ConstantBuffer<float2[MAX_PARTICLE_POLES], ScalarDataLayout> poleOffsets;
 
-float2 worldToScreen(float2 worldPosition)
-{
-    return (worldPosition - params.cameraPosition) * params.worldToClipScale;
-}
-
 [shader("vertex")]
 Varyings vertexMain(uint vertexId: SV_VulkanVertexID, uint instanceId: SV_VulkanInstanceID)
 {
@@ -61,7 +56,7 @@ Varyings vertexMain(uint vertexId: SV_VulkanVertexID, uint instanceId: SV_Vulkan
 
     float2 cornerWorldPosition = particle.position + QUAD_VERTICES[vertexId] * params.particleRadius;
 
-    output.pos = float4(worldToScreen(cornerWorldPosition), 0.0, 1.0);
+    output.pos = float4(params.camera.worldToScreen(cornerWorldPosition), 0.0, 1.0);
     output.color = randomColor(particle.type, params.particleTypeAmount);
     output.local = QUAD_VERTICES[vertexId];
 

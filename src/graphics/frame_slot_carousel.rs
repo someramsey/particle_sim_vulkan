@@ -2,7 +2,7 @@ use ash::vk;
 
 use crate::{
     device_context::DeviceContext,
-    renderer::IN_FLIGHT_FRAME_COUNT,
+    graphics::renderer::IN_FLIGHT_FRAME_COUNT,
     time_recorder::{TimeRecorder, TimestampTicket},
 };
 

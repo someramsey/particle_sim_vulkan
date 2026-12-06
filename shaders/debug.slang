@@ -1,4 +1,4 @@
-import particle;
+import "./particle";
 
 struct PushConstants
 {

@@ -6,14 +6,14 @@ use vk_mem::Allocator;
 
 use crate::{
     device_context::DeviceContext,
-    egui_renderer::EguiRenderer,
-    frame_slot_carousel::FrameSlotCarousel,
+    graphics::egui_renderer::EguiRenderer,
+    graphics::frame_slot_carousel::FrameSlotCarousel,
+    graphics::swapchain_context::SwapchainContext,
     shader::shader,
     storage::{
         CELL_CAPACITY, PARTICLE_BODY_RADIUS, PARTICLE_POLES_AMOUNT, PARTICLE_TYPE_AMOUNT, Storage,
         TOTAL_CAPACITY,
     },
-    swapchain_context::SwapchainContext,
     time_recorder::TimeRecorder,
 };
 
@@ -142,8 +142,10 @@ impl Renderer {
                 .unwrap()
         };
 
-        let vert_module = device_context.create_shader_module(shader!("graphics.vertexMain.spv"));
-        let frag_module = device_context.create_shader_module(shader!("graphics.fragmentMain.spv"));
+        let vert_module =
+            device_context.create_shader_module(shader!("graphics.draw_particles.vertexMain.spv"));
+        let frag_module = device_context
+            .create_shader_module(shader!("graphics.draw_particles.fragmentMain.spv"));
 
         let stages = [
             vk::PipelineShaderStageCreateInfo::default()

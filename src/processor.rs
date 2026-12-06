@@ -123,7 +123,7 @@ impl Processor {
                 .unwrap()
         };
 
-        let module = device_context.create_shader_module(shader!("compute.main.spv"));
+        let module = device_context.create_shader_module(shader!("compute.physics.main.spv"));
 
         let stage = vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::COMPUTE)

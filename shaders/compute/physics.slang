@@ -1,5 +1,5 @@
-import particle;
-import utils.math;
+import "../particle";
+import "../utils/math";
 
 static const float DAMPING = 0.995;
 static const float PARTICLE_MASS = 1.0;

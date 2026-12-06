@@ -1,6 +1,6 @@
 use std::{collections::VecDeque, sync::Arc};
 
-use crate::{device_context::DeviceContext, renderer::IN_FLIGHT_FRAME_COUNT};
+use crate::{device_context::DeviceContext, graphics::renderer::IN_FLIGHT_FRAME_COUNT};
 use ash::vk;
 
 struct EguiFrame {

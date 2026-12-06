@@ -7,7 +7,7 @@ use crate::{
     buffer_manager::BufferManager,
     device_context::DeviceContext,
     processor::{Direction, Processor},
-    renderer::Renderer,
+    graphics::renderer::Renderer,
     storage::Storage,
 };
 

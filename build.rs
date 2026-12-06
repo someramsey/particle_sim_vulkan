@@ -2,7 +2,7 @@ use build_rs::{input, output};
 use shader_slang::{self, Blob, Downcast, EntryPoint, Module, Session};
 use std::{ffi::CString, path::Path};
 
-const SHADERS_SRC: &str = "src/shader";
+const SHADERS_SRC: &str = "shaders";
 
 fn main() {
     output::rerun_if_changed(SHADERS_SRC);

@@ -1,7 +1,7 @@
 use ash::{khr, vk};
 use glam::Vec2;
 
-use crate::{device_context::DeviceContext, renderer::COLOR_RANGE};
+use crate::{device_context::DeviceContext, graphics::renderer::COLOR_RANGE};
 
 pub struct SwapchainImageSlot {
     pub image: vk::Image,
