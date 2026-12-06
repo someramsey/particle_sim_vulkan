@@ -6,15 +6,16 @@ use winit::raw_window_handle;
 use crate::{
     buffer_manager::BufferManager,
     device_context::DeviceContext,
-    gui::EguiFrame,
     processor::{Direction, Processor},
     renderer::Renderer,
     storage::Storage,
 };
 
 pub struct Simulation {
-    renderer: Renderer,
-    processor: Processor,
+    pub running: bool,
+
+    pub renderer: Renderer,
+    pub processor: Processor,
     storage: Storage,
     buffer_manager: BufferManager,
     device_context: DeviceContext,
@@ -78,6 +79,7 @@ impl Simulation {
                 renderer,
                 processor,
                 _entry: entry,
+                running: false,
             }
         }
     }
@@ -107,27 +109,25 @@ impl Simulation {
         }
     }
 
-    pub fn stats(&mut self) -> (Option<f64>, Option<f64>) {
-        let compute_ms = self.processor.time_recorder.average();
-        let render_ms = self.renderer.time_recorder.average();
-
-        (compute_ms, render_ms)
-    }
-
-    pub fn step(&mut self, egui_frame: EguiFrame) {
-        self.processor.step(&self.device_context, &self.storage);
+    pub fn run(&mut self) {
+        if self.running {
+            self.step();
+        }
 
         let opposite_particles_set = match self.processor.direction {
-            Direction::Forward => self.storage.backwards_set,
-            Direction::Backward => self.storage.forwards_set,
+            Direction::Forward => self.storage.forwards_set,
+            Direction::Backward => self.storage.backwards_set,
         };
 
         self.renderer.step(
             &self.device_context,
             opposite_particles_set,
             self.storage.fixed_set,
-            egui_frame,
         );
+    }
+
+    pub fn step(&mut self) {
+        self.processor.step(&self.device_context, &self.storage);
     }
 
     pub fn zoom(&mut self, mouse_position: Vec2, delta: f32) {

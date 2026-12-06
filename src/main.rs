@@ -1,6 +1,7 @@
 mod buffer_manager;
 mod debug_renderer;
 mod device_context;
+mod egui_renderer;
 mod frame_slot_carousel;
 mod gui;
 mod processor;
@@ -16,8 +17,9 @@ use std::rc::Rc;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
-    event::WindowEvent,
+    event::{ElementState, KeyEvent, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    keyboard::{KeyCode, PhysicalKey},
     raw_window_handle::{HasDisplayHandle, HasWindowHandle},
     window::{Window, WindowButtons, WindowId},
 };
@@ -90,8 +92,8 @@ impl ApplicationHandler for App {
             return;
         };
 
-        let egui_frame = app_state.gui.step(&mut app_state.simulation);
-        app_state.simulation.step(egui_frame);
+        app_state.gui.run(&mut app_state.simulation);
+        app_state.simulation.run();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -110,7 +112,7 @@ impl ApplicationHandler for App {
                     let delta = match delta {
                         winit::event::MouseScrollDelta::LineDelta(_, y) => 1.0 + y * 0.1,
                         winit::event::MouseScrollDelta::PixelDelta(pos) => {
-                            1.0 + (pos.y as f32) * 0.001
+                            1.0 + (pos.y as f32) * 0.001 //TODO: calculate with pixel ratio
                         }
                     };
 
@@ -133,12 +135,24 @@ impl ApplicationHandler for App {
 
             WindowEvent::MouseInput {
                 state: element_state,
-                button: winit::event::MouseButton::Left,
+                button: winit::event::MouseButton::Right,
                 ..
             } => match element_state {
                 winit::event::ElementState::Pressed => app_state.panning = !egui_consumed,
                 winit::event::ElementState::Released => app_state.panning = false,
             },
+
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key: PhysicalKey::Code(KeyCode::Space),
+                        state: ElementState::Pressed,
+                        ..
+                    },
+                ..
+            } => {
+                app_state.simulation.running = !app_state.simulation.running;
+            }
 
             _ => {}
         }

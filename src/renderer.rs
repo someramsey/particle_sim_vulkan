@@ -6,8 +6,8 @@ use vk_mem::Allocator;
 
 use crate::{
     device_context::DeviceContext,
+    egui_renderer::EguiRenderer,
     frame_slot_carousel::FrameSlotCarousel,
-    gui::{EguiFrame, EguiRenderer},
     shader::shader,
     storage::{
         CELL_CAPACITY, PARTICLE_BODY_RADIUS, PARTICLE_POLES_AMOUNT, PARTICLE_TYPE_AMOUNT, Storage,
@@ -69,9 +69,7 @@ pub struct Renderer {
     pipeline_layout: vk::PipelineLayout,
     frame_slot_carousel: FrameSlotCarousel,
     pub time_recorder: TimeRecorder,
-
-    gui: EguiRenderer,
-
+    pub egui_renderer: EguiRenderer,
     pub camera: Camera,
 }
 
@@ -101,7 +99,7 @@ impl Renderer {
         let (pipeline, pipeline_layout) =
             Self::create_pipeline(device_context, swapchain.format, storage);
 
-        let gui = EguiRenderer::new(device_context, allocator, swapchain.format);
+        let egui_renderer = EguiRenderer::new(device_context, allocator, swapchain.format);
 
         Renderer {
             surface_loader,
@@ -111,7 +109,7 @@ impl Renderer {
             pipeline_layout,
             time_recorder,
             frame_slot_carousel,
-            gui,
+            egui_renderer,
             camera: Camera::new(),
         }
     }
@@ -238,7 +236,6 @@ impl Renderer {
         device_context: &DeviceContext,
         particle_set: vk::DescriptorSet,
         fixed_set: vk::DescriptorSet,
-        egui_frame: EguiFrame,
     ) {
         let current_frame_slot = self.frame_slot_carousel.get_next_slot();
 
@@ -256,8 +253,7 @@ impl Renderer {
                 .unwrap()
         };
 
-        self.gui
-            .sync_egui_textures(device_context, egui_frame.textures_delta);
+        self.egui_renderer.sync_egui_textures(device_context);
 
         self.time_recorder
             .record(device_context, current_frame_slot.timestamp_ticket);
@@ -382,14 +378,12 @@ impl Renderer {
             //     Vec2::splat(CELL_SIZE),
             // );
 
-            self.gui.render(
+            self.egui_renderer.render(
                 device,
                 current_frame_slot.command_buffer,
                 swapchain_image_slot.image_view,
                 render_area,
                 self.swapchain.extent,
-                egui_frame.pixels_per_point,
-                egui_frame.primitives,
             );
 
             Self::image_barrier(
@@ -480,7 +474,7 @@ impl Renderer {
         self.time_recorder.destroy(device);
         self.swapchain.destroy(device);
         self.frame_slot_carousel.destroy(device);
-        self.gui.destroy(device);
+        self.egui_renderer.destroy(device);
 
         unsafe {
             self.surface_loader.destroy_surface(self.surface, None);
