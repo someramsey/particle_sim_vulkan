@@ -1,11 +1,12 @@
 import "../particle";
 import "../utils/math";
+import "../grid";
 
 static const float DAMPING = 0.995;
 static const float PARTICLE_MASS = 1.0;
 static const float MOMENT_OF_INERTIA = 0.5;
 static const float CELL_INNER_FRACTION = 0.999;
-static const uint CELL_CAPACITY = 96; // must match cpu
+static const uint CELL_CAPACITY = 96;
 
 struct PushConstants
 {
@@ -23,29 +24,8 @@ struct PushConstants
     float bodyRepulsionFalloffOffset; // maxreach^2 * bodyRepulsionFalloffScale
     // despite how much i despise aligned comments my formatter is more stubborn than me..
 
-    float cellWidth;
-    float gridWidth;
-    uint gridCells;
+    GridParams grid;
 };
-
-[[vk::push_constant]]
-ConstantBuffer<PushConstants, ScalarDataLayout> params;
-
-[[vk::binding(0, 1)]]
-StructuredBuffer<Particle, ScalarDataLayout> particlesInput;
-[[vk::binding(1, 1)]]
-StructuredBuffer<uint, ScalarDataLayout> cellPopulationInput;
-[[vk::binding(2, 1)]]
-RWStructuredBuffer<Particle, ScalarDataLayout> particlesOutput;
-[[vk::binding(3, 1)]]
-RWStructuredBuffer<uint, ScalarDataLayout> cellPopulationOutput;
-
-[[vk::binding(0, 0)]]
-RWStructuredBuffer<uint, ScalarDataLayout> cellMigrations;
-[[vk::binding(1, 0)]]
-RWStructuredBuffer<float, ScalarDataLayout> poleInteractionForceMatrix;
-[[vk::binding(2, 0)]]
-ConstantBuffer<float2[MAX_PARTICLE_POLES], ScalarDataLayout> poleOffsets;
 
 struct ForceAndTorque
 {
@@ -62,60 +42,40 @@ struct ForceAndTorque
 
 typealias PoleOffsets = float2[MAX_PARTICLE_POLES];
 
-struct WrappedCell
-{
-    int2 coordinate;
-    float2 seamShift;
-};
+[[vk::push_constant]]
+ConstantBuffer<PushConstants, ScalarDataLayout> params;
 
-float2 wrapWorldPosition(float2 worldPosition)
-{
-    return float2(
-        wrapPeriodic(worldPosition.x, params.gridWidth),
-        wrapPeriodic(worldPosition.y, params.gridWidth));
-}
+[[vk::binding(0, 0)]]
+RWStructuredBuffer<uint, ScalarDataLayout> cellMigrations;
+[[vk::binding(1, 0)]]
+RWStructuredBuffer<float, ScalarDataLayout> poleInteractionForceMatrix;
+[[vk::binding(2, 0)]]
+ConstantBuffer<PoleOffsets, ScalarDataLayout> poleOffsets;
+
+[[vk::binding(0, 1)]]
+StructuredBuffer<Particle, ScalarDataLayout> particlesInput;
+[[vk::binding(1, 1)]]
+StructuredBuffer<uint, ScalarDataLayout> cellPopulationInput;
+[[vk::binding(2, 1)]]
+RWStructuredBuffer<Particle, ScalarDataLayout> particlesOutput;
+[[vk::binding(3, 1)]]
+RWStructuredBuffer<uint, ScalarDataLayout> cellPopulationOutput;
 
 float maxInteractionRange()
 {
     return params.poleForcesOuterRange + 2.0 * params.bodyRadius;
 }
 
-uint cellIndexOfSlot(uint slotIndex)
+float2 clampToCell(float2 position, CellCoordinate cell)
 {
-    return slotIndex / CELL_CAPACITY;
-}
-
-uint slotIndexOf(uint cellIndex, uint slotInCell)
-{
-    return cellIndex * CELL_CAPACITY + slotInCell;
-}
-
-uint cellIndexOf(int2 cellCoordinate)
-{
-    return uint(cellCoordinate.y) * params.gridCells + uint(cellCoordinate.x);
-}
-
-int2 cellCoordinateOf(uint cellIndex)
-{
-    return int2(cellIndex % params.gridCells, cellIndex / params.gridCells);
-}
-
-int2 cellCoordinateOfPosition(float2 position)
-{
-    int2 coordinate = int2(position / params.cellWidth);
-    return clamp(coordinate, int2(0, 0), int2(int(params.gridCells) - 1));
-}
-
-float2 clampToCell(float2 position, int2 cell)
-{
-    float2 cellMin = float2(cell) * params.cellWidth;
-    float2 cellMax = cellMin + params.cellWidth * CELL_INNER_FRACTION;
+    float2 cellMin = float2(cell.value) * params.grid.cellWorldSize;
+    float2 cellMax = cellMin + params.grid.cellWorldSize * CELL_INNER_FRACTION;
     return clamp(position, cellMin, cellMax);
 }
 
-uint queryPopulationOfCell(uint cellIndex)
+uint queryPopulationOfCell(CellIndex cellIndex)
 {
-    return min(cellPopulationInput[cellIndex], CELL_CAPACITY);
+    return min(cellPopulationInput[cellIndex.value], params.grid.cellCapacity);
 }
 
 float queryPoleInteractionStrength(uint typeA, uint typeB, uint poleA, uint poleB)
@@ -211,62 +171,44 @@ ForceAndTorque handleInteractionWithParticle(Particle self, PoleOffsets selfPole
     return result;
 }
 
-bool diagonalCellInReach(int2 offset, float2 positionInCell, float maxInteractionRange)
-{
-    float2 nearestCorner = float2(
-        offset.x > 0 ? params.cellWidth : 0.0,
-        offset.y > 0 ? params.cellWidth : 0.0);
-    float2 toCorner = nearestCorner - positionInCell;
-    return dot(toCorner, toCorner) < maxInteractionRange * maxInteractionRange;
-}
-
-int wrapCellAxis(int axisCell)
-{
-    int length = int(params.gridCells);
-    return (axisCell + length) % length;
-}
-
-float seamShiftOfAxis(int axisCell)
-{
-    if (axisCell < 0)
-        return -params.gridWidth;
-    if (axisCell >= int(params.gridCells))
-        return params.gridWidth;
-    return 0.0;
-}
-
-WrappedCell wrapCell(int2 cell)
-{
-    WrappedCell wrapped;
-    wrapped.coordinate = int2(wrapCellAxis(cell.x), wrapCellAxis(cell.y));
-    wrapped.seamShift = float2(seamShiftOfAxis(cell.x), seamShiftOfAxis(cell.y));
-    return wrapped;
-}
-
-ForceAndTorque handleInteractionsWithinCell(uint selfSlot, Particle self, PoleOffsets selfPoleOffsets, WrappedCell cell)
+ForceAndTorque handleInteractionsWithinCell(GridSlotIndex ownSlot, Particle self, PoleOffsets selfPoleOffsets, WrappedCellCoordinate wrappedCell)
 {
     ForceAndTorque total = ForceAndTorque();
 
-    uint cellIndex = cellIndexOf(cell.coordinate);
+    CellIndex cellIndex = CellIndex.cellCoordinateToCellIndex(params.grid, wrappedCell.coordinate);
     uint population = queryPopulationOfCell(cellIndex);
 
     for (uint slotInCell = 0; slotInCell < population; slotInCell++)
     {
-        uint otherSlot = slotIndexOf(cellIndex, slotInCell);
-        if (otherSlot == selfSlot)
+        GridSlotIndex otherSlot = GridSlotIndex.fromCellIndexAndSlotIndexInCell(params.grid, cellIndex, slotInCell);
+        if (otherSlot.value == ownSlot.value)
             continue;
 
-        Particle other = particlesInput[otherSlot];
-        ForceAndTorque interactionForce = handleInteractionWithParticle(self, selfPoleOffsets, other, other.position + cell.seamShift);
+        Particle other = otherSlot.retrieve(particlesInput);
+        ForceAndTorque interactionForce = handleInteractionWithParticle(self, selfPoleOffsets, other, wrappedCell.unwrapWorldPosition(other.position));
         total.accumulate(interactionForce);
     }
     return total;
 }
 
-ForceAndTorque gatherForces(uint absoluteSlot, Particle self, int2 ownCellCoordinate)
+bool cellInReach(int2 offset, float2 positionInCell, float maxInteractionRange)
 {
-    float2 positionInCell = self.position - float2(ownCellCoordinate) * params.cellWidth;
-    float2 distanceToUpperEdge = float2(params.cellWidth) - positionInCell;
+    float cellSize = params.grid.cellWorldSize;
+
+    float2 cellMin = float2(offset) * cellSize;
+    float2 cellMax = cellMin + cellSize;
+
+    float2 nearestPoint = clamp(positionInCell, cellMin, cellMax);
+    float2 toNearest = nearestPoint - positionInCell;
+
+    return dot(toNearest, toNearest) < maxInteractionRange * maxInteractionRange;
+}
+
+ForceAndTorque gatherForces(GridSlotIndex ownSlot, Particle self, CellCoordinate ownCell)
+{
+    float cellSize = params.grid.cellWorldSize;
+    float2 positionInCell = self.position - float2(ownCell.value) * cellSize;
+    float2 distanceToUpperEdge = float2(cellSize) - positionInCell;
     float range = maxInteractionRange();
 
     int2 minCellOffset = int2(
@@ -285,12 +227,12 @@ ForceAndTorque gatherForces(uint absoluteSlot, Particle self, int2 ownCellCoordi
         for (int dx = minCellOffset.x; dx <= maxCellOffset.x; dx++)
         {
             int2 offset = int2(dx, dy);
-            bool isDiagonal = offset.x != 0 && offset.y != 0;
-            if (isDiagonal && !diagonalCellInReach(offset, positionInCell, range))
+
+            if (!cellInReach(offset, positionInCell, range))
                 continue;
 
-            WrappedCell neighbour = wrapCell(ownCellCoordinate + offset);
-            total.accumulate(handleInteractionsWithinCell(absoluteSlot, self, selfPoleOffsets, neighbour));
+            WrappedCellCoordinate neighbourCell = WrappedCellCoordinate.wrap(params.grid, CellCoordinate(ownCell.value + offset));
+            total.accumulate(handleInteractionsWithinCell(ownSlot, self, selfPoleOffsets, neighbourCell));
         }
     }
 
@@ -305,28 +247,29 @@ void integrate(inout Particle self, ForceAndTorque load)
         self.position.x + self.velocity.x * params.deltaTime,
         self.position.y + self.velocity.y * params.deltaTime);
 
-    self.position = wrapWorldPosition(newPosition);
+    self.position = wrapPeriodic(newPosition, params.grid.gridWorldSize);
 
     self.angularVelocity = self.angularVelocity + (load.torque / MOMENT_OF_INERTIA) * params.deltaTime;
     self.rotation = wrapAngle(self.rotation + self.angularVelocity * params.deltaTime);
 }
 
-bool checkCellHasFreeSlots(uint cellIndex)
+bool checkCellHasFreeSlots(CellIndex cellIndex)
 {
-    // entering particles ask their order
+    // ask how many particles wanna enter rn
     uint entryRank;
-    InterlockedAdd(cellMigrations[cellIndex], 1, entryRank);
+    InterlockedAdd(cellMigrations[cellIndex.value], 1, entryRank);
 
     // only as many as there were free slots may enter
-    uint freeSlots = CELL_CAPACITY - queryPopulationOfCell(cellIndex);
+    uint freeSlots = params.grid.cellCapacity - queryPopulationOfCell(cellIndex);
     return entryRank < freeSlots;
 }
 
-uint migrate(inout Particle particle, uint ownCellIndex, int2 ownCell)
+CellIndex migrate(inout Particle particle, CellIndex ownCellIndex, CellCoordinate ownCell)
 {
-    uint cellIndex = cellIndexOf(cellCoordinateOfPosition(particle.position));
+    CellCoordinate cellCoordinate = CellCoordinate.worldPositionToCellCoordinate(params.grid, particle.position);
+    CellIndex cellIndex = CellIndex.cellCoordinateToCellIndex(params.grid, cellCoordinate);
 
-    if (cellIndex != ownCellIndex && !checkCellHasFreeSlots(cellIndex))
+    if (cellIndex.value != ownCellIndex.value && !checkCellHasFreeSlots(cellIndex))
     {
         particle.position = clampToCell(particle.position, ownCell);
         return ownCellIndex;
@@ -335,35 +278,37 @@ uint migrate(inout Particle particle, uint ownCellIndex, int2 ownCell)
     return cellIndex;
 }
 
-void pushParticleIntoCell(Particle particle, uint cellIndex)
+void pushParticleIntoCell(Particle particle, CellIndex cellIndex)
 {
-    uint claimedSlot;
-    InterlockedAdd(cellPopulationOutput[cellIndex], 1, claimedSlot);
-    particlesOutput[slotIndexOf(cellIndex, claimedSlot)] = particle;
+    uint claimedSlotInCell;
+    InterlockedAdd(cellPopulationOutput[cellIndex.value], 1, claimedSlotInCell);
+
+    GridSlotIndex slot = GridSlotIndex.fromCellIndexAndSlotIndexInCell(params.grid, cellIndex, claimedSlotInCell);
+    particlesOutput[slot.value] = particle;
 }
 
 [shader("compute")]
 [numthreads(CELL_CAPACITY, 1, 1)]
 void main(uint3 groupId: SV_GroupID, uint3 groupThreadId: SV_GroupThreadID)
 {
-    uint currentCellIndex = groupId.x;
-    uint slotInCell = groupThreadId.x;
+    CellIndex currentCellIndex = CellIndex(groupId.x);
+    uint slotIndexInCell = groupThreadId.x;
 
-    if (slotInCell >= queryPopulationOfCell(currentCellIndex))
+    if (slotIndexInCell >= queryPopulationOfCell(currentCellIndex))
         return;
 
-    uint absoluteSlot = currentCellIndex * CELL_CAPACITY + slotInCell;
+    GridSlotIndex ownSlot = GridSlotIndex.fromCellIndexAndSlotIndexInCell(params.grid, currentCellIndex, slotIndexInCell);
 
-    Particle self = particlesInput[absoluteSlot];
-    int2 ownCellCoordinate = cellCoordinateOf(currentCellIndex);
+    Particle self = ownSlot.retrieve(particlesInput);
+    CellCoordinate ownCell = CellCoordinate.cellIndexToCellCoordinate(params.grid, currentCellIndex.value);
 
-    ForceAndTorque load = gatherForces(absoluteSlot, self, ownCellCoordinate);
+    ForceAndTorque load = gatherForces(ownSlot, self, ownCell);
 
     integrate(self, load);
 
     self.velocity *= DAMPING;
     self.angularVelocity *= DAMPING;
 
-    uint cellIndex = migrate(self, currentCellIndex, ownCellCoordinate);
-    pushParticleIntoCell(self, cellIndex);
+    CellIndex targetCellIndex = migrate(self, currentCellIndex, ownCell);
+    pushParticleIntoCell(self, targetCellIndex);
 }

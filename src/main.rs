@@ -1,6 +1,7 @@
 mod buffer_manager;
 
 mod device_context;
+mod force_tool;
 mod graphics;
 mod gui;
 mod processor;
@@ -30,6 +31,7 @@ struct State {
 
     panning: bool,
     mouse_position: Vec2,
+    using_force: bool,
 }
 
 struct App {
@@ -81,6 +83,7 @@ impl ApplicationHandler for App {
             _window: window,
             mouse_position: Vec2::default(),
             panning: false,
+            using_force: false,
         });
     }
 
@@ -90,6 +93,13 @@ impl ApplicationHandler for App {
         };
 
         app_state.gui.run(&mut app_state.simulation);
+
+        if app_state.using_force {
+            app_state
+                .simulation
+                .use_force(app_state.mouse_position, 20.0, 10.0);
+        }
+
         app_state.simulation.run();
     }
 
@@ -138,6 +148,14 @@ impl ApplicationHandler for App {
                 winit::event::ElementState::Pressed => app_state.panning = !egui_consumed,
                 winit::event::ElementState::Released => app_state.panning = false,
             },
+
+            WindowEvent::MouseInput {
+                state: element_state,
+                button: winit::event::MouseButton::Left,
+                ..
+            } => {
+                app_state.using_force = element_state == winit::event::ElementState::Pressed;
+            }
 
             WindowEvent::KeyboardInput {
                 event:

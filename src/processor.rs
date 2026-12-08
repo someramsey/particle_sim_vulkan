@@ -1,15 +1,9 @@
 use ash::vk;
 
 use crate::{
-    device_context::DeviceContext,
-    shader_file::include_shader_file,
-    storage::{
-        CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS,
-        PARTICLE_BODY_REPULSION_INNER_RANGE, PARTICLE_BODY_REPULSION_OUTER_RANGE,
-        PARTICLE_BODY_REPULSION_STRENGTH, PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE,
-        PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Storage,
-    },
-    time_recorder::{TimeRecorder, TimestampTicket},
+    device_context::DeviceContext, force_tool::{Force, ForceTool}, shader_file::include_shader_file, storage::{
+        CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS, PARTICLE_BODY_REPULSION_INNER_RANGE, PARTICLE_BODY_REPULSION_OUTER_RANGE, PARTICLE_BODY_REPULSION_STRENGTH, PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE, PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Storage,
+    }, time_recorder::{TimeRecorder, TimestampTicket},
 };
 
 #[repr(C)]
@@ -29,6 +23,7 @@ struct ComputePushConstants {
 
     cell_width: f32,
     grid_width: f32,
+    cell_capacity: u32,
     grid_cells: u32,
 }
 
@@ -61,6 +56,7 @@ pub struct Processor {
     timestamp_ticket: TimestampTicket,
 
     pub direction: Direction,
+    force_tool: ForceTool,
 }
 
 impl Processor {
@@ -87,6 +83,8 @@ impl Processor {
         let mut time_recorder = TimeRecorder::new(device_context, 1);
         let timestamp_ticket = time_recorder.create_timestamp_ticket();
 
+        let force_tool = ForceTool::new(device_context, storage);
+
         Processor {
             command_pool,
             command_buffer,
@@ -97,6 +95,7 @@ impl Processor {
             step_in_flight: false,
             time_recorder,
             timestamp_ticket,
+            force_tool,
         }
     }
 
@@ -123,7 +122,8 @@ impl Processor {
                 .unwrap()
         };
 
-        let module = device_context.create_shader_module(include_shader_file!("compute.physics.main.spv"));
+        let module =
+            device_context.create_shader_module(include_shader_file!("compute.physics.main.spv"));
 
         let stage = vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::COMPUTE)
@@ -144,7 +144,12 @@ impl Processor {
     }
 
     //TODO: implement chunking
-    pub fn step(&mut self, device_context: &DeviceContext, storage: &Storage) {
+    pub fn step(
+        &mut self,
+        device_context: &DeviceContext,
+        storage: &Storage,
+        force: Option<Force>,
+    ) {
         let device = &device_context.logical_device;
 
         unsafe {
@@ -184,6 +189,7 @@ impl Processor {
             body_repulsion_falloff_offset: BODY_REPULSION_FALLOFF_OFFSET,
             cell_width: CELL_WIDTH,
             grid_width: GRID_WIDTH,
+            cell_capacity: CELL_CAPACITY,
             grid_cells: GRID_CELLS,
         };
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
@@ -284,6 +290,23 @@ impl Processor {
             self.time_recorder
                 .record_end(device, self.command_buffer, self.timestamp_ticket);
 
+            let before_force_tool = [vk::MemoryBarrier2::default()
+                .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)
+                .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                .dst_access_mask(
+                    vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                )];
+            device.cmd_pipeline_barrier2(
+                self.command_buffer,
+                &vk::DependencyInfo::default().memory_barriers(&before_force_tool),
+            );
+
+            if let Some(force) = force {
+                self.force_tool
+                    .record(device, self.command_buffer, ping_pong_set, force);
+            }
+
             device.end_command_buffer(self.command_buffer).unwrap();
 
             let command_buffers = [self.command_buffer];
@@ -298,6 +321,7 @@ impl Processor {
 
     pub fn destroy(self, device: &ash::Device) {
         self.time_recorder.destroy(device);
+        self.force_tool.destroy(device);
 
         unsafe {
             device.destroy_fence(self.is_done_fence, None);
