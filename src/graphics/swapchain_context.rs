@@ -1,5 +1,4 @@
 use ash::{khr, vk};
-use glam::Vec2;
 
 use crate::{device_context::DeviceContext, graphics::renderer::COLOR_RANGE};
 
@@ -132,14 +131,6 @@ impl SwapchainContext {
         };
 
         &self.image_slots[image_index as usize]
-    }
-
-    pub fn extent_as_vec2(&self) -> Vec2 {
-        Vec2::new(self.extent.width as f32, self.extent.height as f32)
-    }
-
-    pub fn aspect_ratio(&self) -> f32 {
-        self.extent.width as f32 / self.extent.height as f32
     }
 
     pub fn destroy(&self, device: &ash::Device) {

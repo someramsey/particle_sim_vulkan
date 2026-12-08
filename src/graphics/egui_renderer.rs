@@ -62,10 +62,10 @@ impl EguiRenderer {
         });
     }
 
-    pub fn sync_egui_textures(&mut self, device_context: &DeviceContext) {
+    pub fn sync_egui_textures(&mut self, queue: vk::Queue) {
         while let Some(set) = self.textures_to_upload.pop_front() {
             self.egui_renderer
-                .set_textures(device_context.queue, self.egui_command_pool, &set)
+                .set_textures(queue, self.egui_command_pool, &set)
                 .expect("Failed to set egui textures");
         }
 

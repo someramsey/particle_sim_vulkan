@@ -253,6 +253,26 @@ impl DeviceContext {
         }
     }
 
+    pub fn wait_for_fence(&self, fence: vk::Fence) {
+        unsafe {
+            self.logical_device
+                .wait_for_fences(&[fence], true, u64::MAX)
+                .unwrap()
+        };
+    }
+
+    pub fn begin_command_buffer(&self, command_buffer: vk::CommandBuffer) {
+        unsafe {
+            self.logical_device
+                .begin_command_buffer(
+                    command_buffer,
+                    &vk::CommandBufferBeginInfo::default()
+                        .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+                )
+                .unwrap();
+        }
+    }
+
     pub fn allocate_descriptor_sets(
         &self,
         descriptor_pool: vk::DescriptorPool,

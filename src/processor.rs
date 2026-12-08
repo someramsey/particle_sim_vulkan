@@ -161,7 +161,7 @@ impl Processor {
         }
 
         self.time_recorder
-            .record(device_context, self.timestamp_ticket);
+            .collect(device, self.command_buffer, self.timestamp_ticket);
 
         const BODY_REPULSION_FALLOFF_SCALE: f32 = 1.0
             / ((PARTICLE_BODY_REPULSION_OUTER_RANGE * PARTICLE_BODY_REPULSION_OUTER_RANGE)
@@ -198,11 +198,8 @@ impl Processor {
                 .begin_command_buffer(self.command_buffer, &info)
                 .unwrap();
 
-            self.time_recorder.mark_begin_time(
-                device_context,
-                self.command_buffer,
-                self.timestamp_ticket,
-            );
+            self.time_recorder
+                .record_begin(device, self.command_buffer, self.timestamp_ticket);
 
             let before_fill = [vk::MemoryBarrier2::default()
                 .src_stage_mask(
@@ -283,8 +280,8 @@ impl Processor {
             );
             device.cmd_dispatch(self.command_buffer, GRID_CELLS * GRID_CELLS, 1, 1);
 
-            self.time_recorder.mark_end_time(
-                device_context,
+            self.time_recorder.record_end(
+                device,
                 self.command_buffer,
                 self.timestamp_ticket,
             );

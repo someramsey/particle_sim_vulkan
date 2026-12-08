@@ -6,8 +6,8 @@ use winit::raw_window_handle;
 use crate::{
     buffer_manager::BufferManager,
     device_context::DeviceContext,
-    processor::{Direction, Processor},
     graphics::renderer::Renderer,
+    processor::{Direction, Processor},
     storage::Storage,
 };
 
@@ -131,18 +131,18 @@ impl Simulation {
     }
 
     pub fn zoom(&mut self, mouse_position: Vec2, delta: f32) {
-        let before = self.renderer.screen_to_world(mouse_position);
+        let before = self.renderer.camera.screen_to_world(mouse_position);
 
         self.renderer.camera.zoom *= delta;
 
-        let after = self.renderer.screen_to_world(mouse_position);
+        let after = self.renderer.camera.screen_to_world(mouse_position);
 
         self.renderer.camera.position += before - after;
     }
 
     pub fn pan(&mut self, old_mouse_position: Vec2, new_mouse_position: Vec2) {
-        let before = self.renderer.screen_to_world(old_mouse_position);
-        let after = self.renderer.screen_to_world(new_mouse_position);
+        let before = self.renderer.camera.screen_to_world(old_mouse_position);
+        let after = self.renderer.camera.screen_to_world(new_mouse_position);
 
         self.renderer.camera.position += before - after;
     }

@@ -48,24 +48,8 @@ struct TimeRecorderState {
 }
 
 impl TimeRecorderState {
-    fn elapsed_ms(&self, start: u64, end: u64) -> f64 {
+    fn elapsed_ms_between(&self, start: u64, end: u64) -> f64 {
         (end.wrapping_sub(start) & self.timestamp_mask) as f64 * self.period_ms
-    }
-
-    fn record(&mut self, device: &ash::Device, pool_slot: u32) {
-        let mut ticks = [0u64; 2];
-        let result = unsafe {
-            device.get_query_pool_results(
-                self.query_pool,
-                pool_slot,
-                &mut ticks,
-                vk::QueryResultFlags::TYPE_64,
-            )
-        };
-
-        if result.is_ok() {
-            self.history.push(self.elapsed_ms(ticks[0], ticks[1]));
-        }
     }
 }
 
@@ -125,9 +109,9 @@ impl TimeRecorder {
         }
     }
 
-    pub fn mark_begin_time(
-        &mut self,
-        device_context: &DeviceContext,
+    pub fn record_begin(
+        &self,
+        device: &ash::Device,
         command_buffer: vk::CommandBuffer,
         ticket: TimestampTicket,
     ) {
@@ -136,13 +120,7 @@ impl TimeRecorder {
         };
 
         unsafe {
-            device_context.logical_device.cmd_reset_query_pool(
-                command_buffer,
-                state.query_pool,
-                ticket.pool_slot,
-                2,
-            );
-            device_context.logical_device.cmd_write_timestamp2(
+            device.cmd_write_timestamp2(
                 command_buffer,
                 vk::PipelineStageFlags2::ALL_COMMANDS,
                 state.query_pool,
@@ -151,9 +129,9 @@ impl TimeRecorder {
         }
     }
 
-    pub fn mark_end_time(
+    pub fn record_end(
         &self,
-        device_context: &DeviceContext,
+        device: &ash::Device,
         command_buffer: vk::CommandBuffer,
         ticket: TimestampTicket,
     ) {
@@ -162,7 +140,7 @@ impl TimeRecorder {
         };
 
         unsafe {
-            device_context.logical_device.cmd_write_timestamp2(
+            device.cmd_write_timestamp2(
                 command_buffer,
                 vk::PipelineStageFlags2::ALL_COMMANDS,
                 state.query_pool,
@@ -171,12 +149,35 @@ impl TimeRecorder {
         }
     }
 
-    pub fn record(&mut self, device_context: &DeviceContext, ticket: TimestampTicket) {
+    pub fn collect(
+        &mut self,
+        device: &ash::Device,
+        command_buffer: vk::CommandBuffer,
+        ticket: TimestampTicket,
+    ) {
         let Self(Some(state)) = self else {
             return;
         };
 
-        state.record(&device_context.logical_device, ticket.pool_slot);
+        let mut ticks = [0u64; 2];
+        let result = unsafe {
+            device.get_query_pool_results(
+                state.query_pool,
+                ticket.pool_slot,
+                &mut ticks,
+                vk::QueryResultFlags::TYPE_64,
+            )
+        };
+
+        if result.is_ok() {
+            state
+                .history
+                .push(state.elapsed_ms_between(ticks[0], ticks[1]));
+        }
+
+        unsafe {
+            device.cmd_reset_query_pool(command_buffer, state.query_pool, ticket.pool_slot, 2);
+        }
     }
 
     pub fn average(&self) -> Option<f64> {
