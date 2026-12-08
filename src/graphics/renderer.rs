@@ -1,22 +1,23 @@
 use std::sync::Arc;
 
-use ash::{khr, vk};
-use vk_mem::Allocator;
-
 use crate::{
     device_context::DeviceContext,
     graphics::{
         camera::Camera,
         egui_renderer::EguiRenderer,
-        frame_slot_carousel::FrameSlotCarousel,
+        frame_slot_carousel::{FrameSlot, FrameSlotCarousel},
         particle_renderer::ParticleRenderer,
+        rect_renderer::RectRenderer,
         swapchain_context::{SwapchainContext, SwapchainImageSlot},
     },
-    storage::Storage,
+    storage::{GRID_WIDTH, PARTICLE_BODY_RADIUS, Storage},
     time_recorder::TimeRecorder,
 };
+use ash::{khr, vk};
+use glam::{Vec2, Vec3};
+use vk_mem::Allocator;
 
-pub const CLEAR_COLOR: [f32; 4] = [0.1, 0.1, 0.1, 1.0];
+pub const CLEAR_COLOR: [f32; 4] = [0.07, 0.07, 0.07, 1.0];
 pub const IN_FLIGHT_FRAME_COUNT: usize = 3;
 
 pub const COLOR_RANGE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
@@ -26,6 +27,82 @@ pub const COLOR_RANGE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
     base_array_layer: 0,
     layer_count: 1,
 };
+
+pub fn create_scene_pipeline(
+    device_context: &DeviceContext,
+    color_format: vk::Format,
+    pipeline_layout: vk::PipelineLayout,
+    vertex_shader_bytes: &[u8],
+    fragment_shader_bytes: &[u8],
+) -> vk::Pipeline {
+    let vert_module = device_context.create_shader_module(vertex_shader_bytes);
+    let frag_module = device_context.create_shader_module(fragment_shader_bytes);
+
+    let stages = [
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::VERTEX)
+            .module(vert_module)
+            .name(c"main"),
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::FRAGMENT)
+            .module(frag_module)
+            .name(c"main"),
+    ];
+
+    let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
+    let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
+        .topology(vk::PrimitiveTopology::TRIANGLE_STRIP);
+
+    let viewport = vk::PipelineViewportStateCreateInfo::default()
+        .viewport_count(1)
+        .scissor_count(1);
+    let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+    let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+
+    let rasterization = vk::PipelineRasterizationStateCreateInfo::default()
+        .polygon_mode(vk::PolygonMode::FILL)
+        .cull_mode(vk::CullModeFlags::NONE)
+        .front_face(vk::FrontFace::CLOCKWISE)
+        .line_width(1.0);
+
+    let multisample = vk::PipelineMultisampleStateCreateInfo::default()
+        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+
+    let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
+        .blend_enable(false)
+        .color_write_mask(vk::ColorComponentFlags::RGBA)];
+    let color_blend =
+        vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
+
+    let color_formats = [color_format];
+    let mut rendering_info =
+        vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&color_formats);
+
+    let create_info = vk::GraphicsPipelineCreateInfo::default()
+        .layout(pipeline_layout)
+        .stages(&stages)
+        .vertex_input_state(&vertex_input)
+        .input_assembly_state(&input_assembly)
+        .viewport_state(&viewport)
+        .rasterization_state(&rasterization)
+        .multisample_state(&multisample)
+        .color_blend_state(&color_blend)
+        .dynamic_state(&dynamic)
+        .push_next(&mut rendering_info);
+
+    let pipeline = device_context.create_graphics_pipeline(create_info);
+
+    unsafe {
+        device_context
+            .logical_device
+            .destroy_shader_module(vert_module, None);
+        device_context
+            .logical_device
+            .destroy_shader_module(frag_module, None);
+    }
+
+    pipeline
+}
 
 pub struct Renderer {
     surface_loader: khr::surface::Instance,
@@ -37,6 +114,8 @@ pub struct Renderer {
     pub camera: Camera,
 
     particle_renderer: ParticleRenderer,
+    rect_renderer: RectRenderer,
+
     pub egui_renderer: EguiRenderer,
 }
 
@@ -66,6 +145,8 @@ impl Renderer {
         let egui_renderer = EguiRenderer::new(device_context, allocator, swapchain_context.format);
 
         let particle_renderer = ParticleRenderer::new(device_context, &swapchain_context, storage);
+        let rect_renderer = RectRenderer::new(device_context, &swapchain_context);
+
         let camera = Camera::new(swapchain_context.extent);
 
         Renderer {
@@ -75,8 +156,9 @@ impl Renderer {
             frame_slot_carousel,
             camera,
             time_recorder,
-            egui_renderer,
             particle_renderer,
+            rect_renderer,
+            egui_renderer,
         }
     }
 
@@ -176,14 +258,21 @@ impl Renderer {
         );
     }
 
-    fn begin_scene_rendering(
+    fn render_scene(
+        &self,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
-        image_view: vk::ImageView,
+        frame_slot: &FrameSlot,
+        swapchain_image_slot: &SwapchainImageSlot,
         render_area: vk::Rect2D,
+        particle_set: vk::DescriptorSet,
+        fixed_set: vk::DescriptorSet,
     ) {
+        self.time_recorder
+            .record_begin(device, command_buffer, frame_slot.timestamp_ticket);
+
         let color_attachments = [vk::RenderingAttachmentInfo::default()
-            .image_view(image_view)
+            .image_view(swapchain_image_slot.image_view)
             .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
             .load_op(vk::AttachmentLoadOp::CLEAR)
             .clear_value(vk::ClearValue {
@@ -202,6 +291,42 @@ impl Renderer {
                     .color_attachments(&color_attachments),
             );
         }
+
+        let min = Vec2::new(0.0, 0.0);
+        let max = Vec2::new(GRID_WIDTH, GRID_WIDTH);
+
+        let pad = Vec2::new(PARTICLE_BODY_RADIUS, PARTICLE_BODY_RADIUS);
+
+        self.rect_renderer.record(
+            device,
+            &self.camera,
+            command_buffer,
+            min - pad,
+            max + pad,
+            Vec3::new(0.13, 0.13, 0.13),
+        );
+
+        self.rect_renderer.record(
+            device,
+            &self.camera,
+            command_buffer,
+            min,
+            max,
+            Vec3::new(0.1, 0.1, 0.1),
+        );
+
+        self.particle_renderer.record(
+            device,
+            &self.camera,
+            command_buffer,
+            particle_set,
+            fixed_set,
+        );
+
+        unsafe { device.cmd_end_rendering(command_buffer) };
+
+        self.time_recorder
+            .record_end(device, command_buffer, frame_slot.timestamp_ticket);
     }
 
     fn submit_and_present(
@@ -262,7 +387,7 @@ impl Renderer {
 
         self.egui_renderer.sync_egui_textures(device_context.queue);
 
-        let image_slot = self
+        let swapchain_image_slot = self
             .swapchain_context
             .acquire_image(frame_slot.image_acquired_semaphore);
 
@@ -271,12 +396,12 @@ impl Renderer {
             extent: self.swapchain_context.extent,
         };
 
-        device_context.begin_command_buffer(command_buffer);
+        device_context.begin_command_buffer_once(command_buffer);
 
         self.time_recorder
             .collect(device, command_buffer, frame_slot.timestamp_ticket);
 
-        Self::transition_to_attachment(device, command_buffer, image_slot.image);
+        Self::transition_to_attachment(device, command_buffer, swapchain_image_slot.image);
 
         let viewports = [vk::Viewport::default()
             .width(render_area.extent.width as f32)
@@ -288,35 +413,27 @@ impl Renderer {
             device.cmd_set_scissor(command_buffer, 0, &[render_area]);
         }
 
-        self.time_recorder
-            .record_begin(device, command_buffer, frame_slot.timestamp_ticket);
-
-        Self::begin_scene_rendering(device, command_buffer, image_slot.image_view, render_area);
-
-        self.particle_renderer.record(
+        self.render_scene(
             device,
-            &self.camera,
             command_buffer,
+            frame_slot,
+            swapchain_image_slot,
+            render_area,
             particle_set,
             fixed_set,
         );
 
-        unsafe { device.cmd_end_rendering(command_buffer) };
-
-        self.time_recorder
-            .record_end(device, command_buffer, frame_slot.timestamp_ticket);
-
-        Self::barrier_scene_to_egui(device, command_buffer, image_slot.image);
+        Self::barrier_scene_to_egui(device, command_buffer, swapchain_image_slot.image);
 
         self.egui_renderer.render(
             device,
             command_buffer,
-            image_slot.image_view,
+            swapchain_image_slot.image_view,
             render_area,
             self.swapchain_context.extent,
         );
 
-        Self::transition_to_present(device, command_buffer, image_slot.image);
+        Self::transition_to_present(device, command_buffer, swapchain_image_slot.image);
 
         unsafe { device.end_command_buffer(command_buffer).unwrap() };
 
@@ -326,7 +443,7 @@ impl Renderer {
             command_buffer,
             frame_slot.image_acquired_semaphore,
             frame_slot.in_flight_fence,
-            image_slot,
+            swapchain_image_slot,
         );
     }
 
@@ -334,8 +451,9 @@ impl Renderer {
         self.time_recorder.destroy(device);
         self.swapchain_context.destroy(device);
         self.frame_slot_carousel.destroy(device);
-        self.egui_renderer.destroy(device);
         self.particle_renderer.destroy(device);
+        self.rect_renderer.destroy(device);
+        self.egui_renderer.destroy(device);
 
         unsafe {
             self.surface_loader.destroy_surface(self.surface, None);

@@ -2,7 +2,7 @@ use ash::vk;
 
 use crate::{
     device_context::DeviceContext,
-    shader::shader,
+    shader_file::include_shader_file,
     storage::{
         CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS,
         PARTICLE_BODY_REPULSION_INNER_RANGE, PARTICLE_BODY_REPULSION_OUTER_RANGE,
@@ -123,7 +123,7 @@ impl Processor {
                 .unwrap()
         };
 
-        let module = device_context.create_shader_module(shader!("compute.physics.main.spv"));
+        let module = device_context.create_shader_module(include_shader_file!("compute.physics.main.spv"));
 
         let stage = vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::COMPUTE)
@@ -160,9 +160,6 @@ impl Processor {
             self.direction = self.direction.invert();
         }
 
-        self.time_recorder
-            .collect(device, self.command_buffer, self.timestamp_ticket);
-
         const BODY_REPULSION_FALLOFF_SCALE: f32 = 1.0
             / ((PARTICLE_BODY_REPULSION_OUTER_RANGE * PARTICLE_BODY_REPULSION_OUTER_RANGE)
                 - (PARTICLE_BODY_REPULSION_INNER_RANGE * PARTICLE_BODY_REPULSION_INNER_RANGE));
@@ -194,9 +191,13 @@ impl Processor {
         unsafe {
             let info = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+
             device
                 .begin_command_buffer(self.command_buffer, &info)
                 .unwrap();
+
+            self.time_recorder
+                .collect(device, self.command_buffer, self.timestamp_ticket);
 
             self.time_recorder
                 .record_begin(device, self.command_buffer, self.timestamp_ticket);
@@ -280,11 +281,8 @@ impl Processor {
             );
             device.cmd_dispatch(self.command_buffer, GRID_CELLS * GRID_CELLS, 1, 1);
 
-            self.time_recorder.record_end(
-                device,
-                self.command_buffer,
-                self.timestamp_ticket,
-            );
+            self.time_recorder
+                .record_end(device, self.command_buffer, self.timestamp_ticket);
 
             device.end_command_buffer(self.command_buffer).unwrap();
 

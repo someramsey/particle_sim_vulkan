@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use ash::vk;
 
 use crate::{
@@ -16,7 +18,7 @@ pub struct FrameSlot {
 pub struct FrameSlotCarousel {
     pub slots: Vec<FrameSlot>,
     command_pool: vk::CommandPool,
-    slot_index_counter: usize,
+    slot_index_counter: Cell<usize>,
 }
 
 impl FrameSlotCarousel {
@@ -57,13 +59,16 @@ impl FrameSlotCarousel {
         FrameSlotCarousel {
             slots,
             command_pool,
-            slot_index_counter: 0,
+            slot_index_counter: Cell::new(0),
         }
     }
 
-    pub fn get_next_slot(&mut self) -> &FrameSlot {
-        let slot_index = self.slot_index_counter;
-        self.slot_index_counter = (slot_index + 1) % self.slots.len();
+    pub fn get_next_slot(&self) -> &FrameSlot {
+        let slot_index = self.slot_index_counter.get();
+
+        self.slot_index_counter
+            .set((slot_index + 1) % self.slots.len());
+
         &self.slots[slot_index]
     }
 

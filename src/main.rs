@@ -1,10 +1,10 @@
 mod buffer_manager;
 
 mod device_context;
+mod graphics;
 mod gui;
 mod processor;
-mod graphics;
-mod shader;
+mod shader_file;
 mod simulation;
 mod storage;
 mod time_recorder;

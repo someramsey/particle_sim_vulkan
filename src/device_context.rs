@@ -253,6 +253,17 @@ impl DeviceContext {
         }
     }
 
+    pub fn create_graphics_pipeline(
+        &self,
+        create_info: vk::GraphicsPipelineCreateInfo,
+    ) -> vk::Pipeline {
+        unsafe {
+            self.logical_device
+                .create_graphics_pipelines(vk::PipelineCache::null(), &[create_info], None)
+                .unwrap()[0]
+        }
+    }
+
     pub fn wait_for_fence(&self, fence: vk::Fence) {
         unsafe {
             self.logical_device
@@ -261,7 +272,7 @@ impl DeviceContext {
         };
     }
 
-    pub fn begin_command_buffer(&self, command_buffer: vk::CommandBuffer) {
+    pub fn begin_command_buffer_once(&self, command_buffer: vk::CommandBuffer) {
         unsafe {
             self.logical_device
                 .begin_command_buffer(
