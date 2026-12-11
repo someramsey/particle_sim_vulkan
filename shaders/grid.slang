@@ -80,6 +80,16 @@ struct CellCoordinate
     {
         return CellCoordinate(int2(cellIndex % gridParams.gridLength, cellIndex / gridParams.gridLength));
     }
+
+    CellCoordinate add(CellCoordinate other)
+    {
+        return CellCoordinate(this.value + other.value);
+    }
+
+    CellCoordinate add(int2 other)
+    {
+        return CellCoordinate(this.value + other);
+    }
 }
 
 struct GridParams

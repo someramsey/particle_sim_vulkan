@@ -22,16 +22,19 @@ use winit::{
     window::{Window, WindowButtons, WindowId},
 };
 
-use crate::{gui::Gui, simulation::Simulation};
+use crate::{
+    gui::{Gui, ToolSelection},
+    simulation::Simulation,
+};
 
 struct State {
     simulation: Simulation,
     gui: Gui,
     _window: Rc<Window>,
 
-    panning: bool,
     mouse_position: Vec2,
-    using_force: bool,
+    panning: bool,
+    using_tool: bool,
 }
 
 struct App {
@@ -83,7 +86,7 @@ impl ApplicationHandler for App {
             _window: window,
             mouse_position: Vec2::default(),
             panning: false,
-            using_force: false,
+            using_tool: false,
         });
     }
 
@@ -94,10 +97,24 @@ impl ApplicationHandler for App {
 
         app_state.gui.run(&mut app_state.simulation);
 
-        if app_state.using_force {
-            app_state
-                .simulation
-                .use_force(app_state.mouse_position, 20.0, 10.0);
+        if app_state.using_tool {
+            match app_state.gui.tool_selection {
+                ToolSelection::Attract => {
+                    app_state.simulation.use_force(
+                        app_state.mouse_position,
+                        app_state.gui.tool_size,
+                        app_state.gui.tool_strength,
+                    );
+                }
+                ToolSelection::Repel => {
+                    app_state.simulation.use_force(
+                        app_state.mouse_position,
+                        app_state.gui.tool_size,
+                        -app_state.gui.tool_strength,
+                    );
+                }
+                ToolSelection::None => {}
+            }
         }
 
         app_state.simulation.run();
@@ -153,9 +170,10 @@ impl ApplicationHandler for App {
                 state: element_state,
                 button: winit::event::MouseButton::Left,
                 ..
-            } => {
-                app_state.using_force = element_state == winit::event::ElementState::Pressed;
-            }
+            } => match element_state {
+                winit::event::ElementState::Pressed => app_state.using_tool = !egui_consumed,
+                winit::event::ElementState::Released => app_state.using_tool = false,
+            },
 
             WindowEvent::KeyboardInput {
                 event:

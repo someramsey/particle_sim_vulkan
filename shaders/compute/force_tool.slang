@@ -32,12 +32,12 @@ uint queryPopulationOfCell(CellIndex cellIndex)
 [numthreads(CELL_CAPACITY, 1, 1)]
 void main(uint3 groupId: SV_GroupID, uint3 groupThreadId: SV_GroupThreadID)
 {
-    int span = 2 * params.cellReach + 1;
+    CellCoordinate clickedCellCoordinate = CellCoordinate.worldPositionToCellCoordinate(params.grid, params.clickPosition);
 
-    CellCoordinate clickCell = CellCoordinate.worldPositionToCellCoordinate(params.grid, params.clickPosition);
+    int span = 2 * params.cellReach + 1;
     int2 offset = int2(int(groupId.x) % span, int(groupId.x) / span) - int2(params.cellReach);
 
-    WrappedCellCoordinate wrappedCell = WrappedCellCoordinate.wrap(params.grid, CellCoordinate(clickCell.value + offset));
+    WrappedCellCoordinate wrappedCell = WrappedCellCoordinate.wrap(params.grid, clickedCellCoordinate.add(offset));
     CellIndex cellIndex = CellIndex.cellCoordinateToCellIndex(params.grid, wrappedCell.coordinate);
 
     uint slotInCell = groupThreadId.x;
