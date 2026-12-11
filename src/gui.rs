@@ -3,10 +3,10 @@ use std::rc::Rc;
 use egui_winit::EventResponse;
 use winit::{event::WindowEvent, window::Window};
 
-use crate::simulation::Simulation;
+use crate::{simulation::Simulation, storage::GRID_WIDTH};
 
-enum ToolSelection {
-    Grab,
+pub enum ToolSelection {
+    None,
     Repel,
     Attract,
 }
@@ -15,7 +15,10 @@ pub struct Gui {
     window: Rc<Window>,
     context: egui::Context,
     egui_state: egui_winit::State,
-    tool_selection: ToolSelection,
+    
+    pub tool_selection: ToolSelection,
+    pub tool_strength: f32,
+    pub tool_size: f32,
 }
 
 impl Gui {
@@ -38,7 +41,9 @@ impl Gui {
             window,
             context,
             egui_state,
-            tool_selection: ToolSelection::Grab,
+            tool_strength: 10.0,
+            tool_size: 20.0,
+            tool_selection: ToolSelection::None,
         }
     }
 
@@ -70,6 +75,12 @@ impl Gui {
     }
 
     fn build(&mut self, ctx: &egui::Context, simulation: &mut Simulation) {
+        self.debug_window(ctx, simulation);
+        self.time_controls_tray(ctx, simulation);
+        self.tools_tray(ctx);
+    }
+
+    fn debug_window(&mut self, ctx: &egui::Context, simulation: &mut Simulation) {
         egui::Window::new("Debug").show(ctx, |ui| {
             let physics_ms = simulation.processor.time_recorder.average();
             let render_ms = simulation.renderer.time_recorder.average();
@@ -83,9 +94,14 @@ impl Gui {
 
             ui.label(format_time("Physics time", physics_ms));
             ui.label(format_time("Render time", render_ms));
-        });
 
-        egui::Area::new(egui::Id::new("control_tray"))
+            ui.add(egui::Slider::new(&mut self.tool_strength, 0.0..=50.0));
+            ui.add(egui::Slider::new(&mut self.tool_size, 0.0..=(GRID_WIDTH / 2.0)));
+        });
+    }
+
+    fn time_controls_tray(&self, ctx: &egui::Context, simulation: &mut Simulation) {
+        egui::Area::new(egui::Id::new("time_controls"))
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -10.0])
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -115,8 +131,10 @@ impl Gui {
                     });
                 });
             });
+    }
 
-        egui::Area::new(egui::Id::new("tools_tray"))
+    fn tools_tray(&mut self, ctx: &egui::Context) {
+        egui::Area::new(egui::Id::new("tools"))
             .anchor(egui::Align2::RIGHT_BOTTOM, [-10.0, -10.0])
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -126,14 +144,14 @@ impl Gui {
                         if ui
                             .add(
                                 egui::Button::image(
-                                    egui::Image::new(egui::include_image!("../assets/grab.svg"))
+                                    egui::Image::new(egui::include_image!("../assets/hand.svg"))
                                         .fit_to_exact_size(egui::vec2(24.0, 24.0)),
                                 )
-                                .selected(matches!(self.tool_selection, ToolSelection::Grab)),
+                                .selected(matches!(self.tool_selection, ToolSelection::None)),
                             )
                             .clicked()
                         {
-                            self.tool_selection = ToolSelection::Grab;
+                            self.tool_selection = ToolSelection::None;
                         }
 
                         if ui

@@ -16,6 +16,11 @@ float wrapPeriodic(float value, float period)
     return value - period * floor(value / period);
 }
 
+float2 wrapPeriodic(float2 value, float2 period)
+{
+    return value - period * floor(value / period);
+}
+
 float wrapAngle(float angle)
 {
     return wrapPeriodic(angle + PI, TWO_PI) - PI;

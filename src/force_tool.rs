@@ -1,0 +1,147 @@
+use ash::vk;
+use glam::Vec2;
+
+use crate::{
+    device_context::DeviceContext, shader_file::include_shader_file, storage::{CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, SIM_DELTATIME, Storage},
+};
+
+pub struct Force {
+    pub position: Vec2,
+    pub strength: f32,
+    pub radius: f32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct PushConstants {
+    deltatime: f32,
+
+    click_position: Vec2,
+    radius: f32,
+    force: f32,
+
+    cell_reach: i32,
+
+    cell_width: f32,
+    grid_width: f32,
+    cell_capacity: u32,
+    grid_cells: u32,
+}
+
+pub struct ForceTool {
+    pipeline: vk::Pipeline,
+    pipeline_layout: vk::PipelineLayout,
+}
+
+impl ForceTool {
+    pub fn new(device_context: &DeviceContext, storage: &Storage) -> Self {
+        let device = &device_context.logical_device;
+
+        let set_layouts = [storage.ping_pong_layout];
+        let push_ranges = [vk::PushConstantRange::default()
+            .stage_flags(vk::ShaderStageFlags::COMPUTE)
+            .offset(0)
+            .size(size_of::<PushConstants>() as u32)];
+
+        let pipeline_layout = unsafe {
+            device
+                .create_pipeline_layout(
+                    &vk::PipelineLayoutCreateInfo::default()
+                        .set_layouts(&set_layouts)
+                        .push_constant_ranges(&push_ranges),
+                    None,
+                )
+                .unwrap()
+        };
+
+        let module = device_context
+            .create_shader_module(include_shader_file!("compute.force_tool.main.spv"));
+
+        let stage = vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::COMPUTE)
+            .module(module)
+            .name(c"main");
+
+        let info = vk::ComputePipelineCreateInfo::default()
+            .stage(stage)
+            .layout(pipeline_layout);
+
+        let pipeline = unsafe {
+            device
+                .create_compute_pipelines(vk::PipelineCache::null(), &[info], None)
+                .unwrap()[0]
+        };
+
+        unsafe {
+            device.destroy_shader_module(module, None);
+        }
+
+        Self {
+            pipeline,
+            pipeline_layout,
+        }
+    }
+
+    pub fn record(
+        &self,
+        device: &ash::Device,
+        command_buffer: vk::CommandBuffer,
+        ping_pong_set: vk::DescriptorSet,
+        force: Force,
+    ) {
+        let cell_reach = (force.radius / CELL_WIDTH).ceil() as i32;
+
+        let push_constants = PushConstants {
+            deltatime: SIM_DELTATIME,
+
+            click_position: force.position,
+            radius: force.radius,
+            force: force.strength,
+
+            cell_width: CELL_WIDTH,
+            grid_width: GRID_WIDTH,
+            cell_capacity: CELL_CAPACITY,
+            grid_cells: GRID_CELLS,
+
+            cell_reach,
+        };
+
+        let push_constants_bytes = bytemuck::bytes_of(&push_constants);
+
+        unsafe {
+            device.cmd_bind_pipeline(
+                command_buffer,
+                vk::PipelineBindPoint::COMPUTE,
+                self.pipeline,
+            );
+
+            device.cmd_bind_descriptor_sets(
+                command_buffer,
+                vk::PipelineBindPoint::COMPUTE,
+                self.pipeline_layout,
+                0,
+                &[ping_pong_set],
+                &[],
+            );
+
+            device.cmd_push_constants(
+                command_buffer,
+                self.pipeline_layout,
+                vk::ShaderStageFlags::COMPUTE,
+                0,
+                push_constants_bytes,
+            );
+
+            let span = (2 * cell_reach + 1) as u32;
+
+            device.cmd_dispatch(command_buffer, span * span, 1, 1);
+        };
+    }
+
+    pub fn destroy(self, device: &ash::Device) {
+        unsafe {
+            device.destroy_pipeline(self.pipeline, None);
+            device.destroy_pipeline_layout(self.pipeline_layout, None);
+        }
+    }
+}

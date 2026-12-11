@@ -6,6 +6,7 @@ use winit::raw_window_handle;
 use crate::{
     buffer_manager::BufferManager,
     device_context::DeviceContext,
+    force_tool::Force,
     graphics::renderer::Renderer,
     processor::{Direction, Processor},
     storage::Storage,
@@ -13,6 +14,7 @@ use crate::{
 
 pub struct Simulation {
     pub running: bool,
+    pub force: Option<Force>,
 
     pub renderer: Renderer,
     pub processor: Processor,
@@ -80,6 +82,7 @@ impl Simulation {
                 processor,
                 _entry: entry,
                 running: false,
+                force: None,
             }
         }
     }
@@ -127,7 +130,8 @@ impl Simulation {
     }
 
     pub fn step(&mut self) {
-        self.processor.step(&self.device_context, &self.storage);
+        self.processor
+            .step(&self.device_context, &self.storage, self.force.take());
     }
 
     pub fn zoom(&mut self, mouse_position: Vec2, delta: f32) {
@@ -145,6 +149,16 @@ impl Simulation {
         let after = self.renderer.camera.screen_to_world(new_mouse_position);
 
         self.renderer.camera.position += before - after;
+    }
+
+    pub fn use_force(&mut self, mouse_position: Vec2, radius: f32, strength: f32) {
+        let position = self.renderer.camera.screen_to_world(mouse_position);
+
+        self.force.replace(Force {
+            position,
+            radius,
+            strength,
+        });
     }
 
     pub fn destroy(mut self) {
