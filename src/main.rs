@@ -15,7 +15,7 @@ use std::rc::Rc;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
-    event::{ElementState, KeyEvent, WindowEvent},
+    event::{ElementState, KeyEvent, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
     raw_window_handle::{HasDisplayHandle, HasWindowHandle},
@@ -30,7 +30,7 @@ use crate::{
 struct State {
     simulation: Simulation,
     gui: Gui,
-    _window: Rc<Window>,
+    window: Rc<Window>,
 
     mouse_position: Vec2,
     panning: bool,
@@ -83,7 +83,7 @@ impl ApplicationHandler for App {
         self.state = Some(State {
             simulation,
             gui,
-            _window: window,
+            window,
             mouse_position: Vec2::default(),
             panning: false,
             using_tool: false,
@@ -133,14 +133,16 @@ impl ApplicationHandler for App {
 
             WindowEvent::MouseWheel { delta, .. } => {
                 if !egui_consumed {
-                    let delta = match delta {
-                        winit::event::MouseScrollDelta::LineDelta(_, y) => 1.0 + y * 0.1,
-                        winit::event::MouseScrollDelta::PixelDelta(pos) => {
-                            1.0 + (pos.y as f32) * 0.001 //TODO: calculate with pixel ratio
+                    let scroll = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => y * 0.1,
+                        MouseScrollDelta::PixelDelta(pos) => {
+                            (pos.y / app_state.window.scale_factor()) as f32 * 0.002
                         }
                     };
 
-                    app_state.simulation.zoom(app_state.mouse_position, delta);
+                    app_state
+                        .simulation
+                        .zoom(app_state.mouse_position, scroll.exp());
                 }
             }
 
