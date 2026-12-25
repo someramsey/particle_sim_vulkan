@@ -5,11 +5,13 @@ use winit::raw_window_handle;
 
 use crate::{
     buffer_manager::BufferManager,
+    compute::{
+        force_tool::Force,
+        processor::{Direction, Processor},
+    },
     device_context::DeviceContext,
-    compute::force_tool::Force,
     graphics::renderer::Renderer,
-    compute::processor::{Direction, Processor},
-    storage::Storage,
+    storage::{GRID_WIDTH, Storage},
 };
 
 pub struct Simulation {
@@ -153,6 +155,14 @@ impl Simulation {
 
     pub fn use_force(&mut self, mouse_position: Vec2, radius: f32, strength: f32) {
         let position = self.renderer.camera.screen_to_world(mouse_position);
+
+        if position.x < 0.0
+            || position.y < 0.0
+            || position.x > GRID_WIDTH
+            || position.y > GRID_WIDTH
+        {
+            return;
+        }
 
         self.force.replace(Force {
             position,
