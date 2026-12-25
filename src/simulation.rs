@@ -6,9 +6,9 @@ use winit::raw_window_handle;
 use crate::{
     buffer_manager::BufferManager,
     device_context::DeviceContext,
-    force_tool::Force,
+    compute::force_tool::Force,
     graphics::renderer::Renderer,
-    processor::{Direction, Processor},
+    compute::processor::{Direction, Processor},
     storage::Storage,
 };
 

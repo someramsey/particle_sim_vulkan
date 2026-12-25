@@ -313,6 +313,22 @@ impl DeviceContext {
         }
     }
 
+    pub fn memory_barrier(
+        &self,
+        command_buffer: vk::CommandBuffer,
+        src: (vk::PipelineStageFlags2, vk::AccessFlags2),
+        dst: (vk::PipelineStageFlags2, vk::AccessFlags2),
+    ) {
+        let barriers = [vk::MemoryBarrier2::default()
+            .src_stage_mask(src.0)
+            .src_access_mask(src.1)
+            .dst_stage_mask(dst.0)
+            .dst_access_mask(dst.1)];
+        let dependency = vk::DependencyInfo::default().memory_barriers(&barriers);
+
+        unsafe { self.logical_device.cmd_pipeline_barrier2(command_buffer, &dependency) };
+    }
+
     pub fn allocate_command_buffers(
         &self,
         pool: vk::CommandPool,
