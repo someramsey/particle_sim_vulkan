@@ -6,7 +6,7 @@ use crate::{
         physics::Physics,
     },
     device_context::DeviceContext,
-    storage::{GRID_CELLS, Storage},
+    storage::Storage,
     time_recorder::{TimeRecorder, TimestampTicket},
 };
 
@@ -69,8 +69,8 @@ impl Processor {
         Processor {
             command_pool,
             command_buffer,
-            direction: Direction::Forward,
             is_done_fence,
+            direction: Direction::Forward,
             step_in_flight: false,
             time_recorder,
             timestamp_ticket,
@@ -115,23 +115,17 @@ impl Processor {
                 self.time_recorder
                     .record_begin(device, self.command_buffer, self.timestamp_ticket);
 
-                //TODO: put forward and backward buffer selection and descriptor set selection into a single struct
-                let target_cell_populations_buffer = match self.direction {
-                    Direction::Forward => &storage.buffers.cell_populations_b,
-                    Direction::Backward => &storage.buffers.cell_populations_a,
-                };
-
-                let target_ping_pong_set = match self.direction {
-                    Direction::Forward => storage.forwards_set,
-                    Direction::Backward => storage.backwards_set,
+                let (source_group, target_group) = match self.direction {
+                    Direction::Forward => (&storage.group_a, &storage.group_b),
+                    Direction::Backward => (&storage.group_b, &storage.group_a),
                 };
 
                 self.physics.record(
                     device_context,
                     self.command_buffer,
                     storage.fixed_set,
-                    target_ping_pong_set,
-                    target_cell_populations_buffer,
+                    source_group.descriptor_set,
+                    &target_group.cell_populations_buffer,
                     storage,
                 );
 
@@ -155,12 +149,12 @@ impl Processor {
                     self.force_tool.record(
                         device,
                         self.command_buffer,
-                        target_ping_pong_set,
+                        source_group.descriptor_set,
                         force,
                     );
                 }
             }
-            
+
             device.end_command_buffer(self.command_buffer).unwrap();
 
             let command_buffers = [self.command_buffer];

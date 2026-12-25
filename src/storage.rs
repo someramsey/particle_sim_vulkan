@@ -211,40 +211,31 @@ fn populate(
     buffer_manager.destroy_buffer(pole_offsets_staging_buffer);
 }
 
-pub struct Buffers {
-    pub particles_a: Buffer,
-    pub particles_b: Buffer,
-    pub cell_populations_a: Buffer,
-    pub cell_populations_b: Buffer,
-
-    pub migrations: Buffer, //count of particles trying to migrate into the cell
-    pub force_matrix: Buffer, //attraction forces of particle pole interactions
-    pub poles_offsets: Buffer,
+pub struct PingPongGroup {
+    pub particles_buffer: Buffer,
+    pub cell_populations_buffer: Buffer,
+    pub descriptor_set: vk::DescriptorSet,
 }
 
-impl Buffers {
-    pub fn destroy(self, buffer_manager: &mut BufferManager) {
-        buffer_manager.destroy_buffer(self.particles_a);
-        buffer_manager.destroy_buffer(self.cell_populations_a);
-        buffer_manager.destroy_buffer(self.particles_b);
-        buffer_manager.destroy_buffer(self.cell_populations_b);
-        buffer_manager.destroy_buffer(self.migrations);
-        buffer_manager.destroy_buffer(self.force_matrix);
-        buffer_manager.destroy_buffer(self.poles_offsets);
+impl PingPongGroup {
+    fn destroy(self, buffer_manager: &mut BufferManager) {
+        buffer_manager.destroy_buffer(self.particles_buffer);
+        buffer_manager.destroy_buffer(self.cell_populations_buffer);
     }
 }
 
 pub struct Storage {
-    pub buffers: Buffers,
+    pub descriptor_pool: vk::DescriptorPool,
+
+    pub ping_pong_layout: vk::DescriptorSetLayout,
+    pub group_a: PingPongGroup,
+    pub group_b: PingPongGroup,
 
     pub fixed_layout: vk::DescriptorSetLayout,
     pub fixed_set: vk::DescriptorSet,
-
-    pub ping_pong_layout: vk::DescriptorSetLayout,
-    pub forwards_set: vk::DescriptorSet,
-    pub backwards_set: vk::DescriptorSet,
-
-    pub descriptor_pool: vk::DescriptorPool,
+    pub migrations: Buffer,
+    pub force_matrix: Buffer,
+    pub poles_offsets: Buffer,
 }
 
 impl Storage {
@@ -264,51 +255,64 @@ impl Storage {
             allocation_info: gpu_only.clone(),
         };
 
-        let buffers = Buffers {
-            particles_a: buffer_manager
-                .create_buffer::<Particle>(&storage_buffer_recipe, TOTAL_CAPACITY as u64),
-            particles_b: buffer_manager
-                .create_buffer::<Particle>(&storage_buffer_recipe, TOTAL_CAPACITY as u64),
+        let migrations =
+            buffer_manager.create_buffer::<u32>(&storage_buffer_recipe, TOTAL_CELL_COUNT as u64);
+        let force_matrix =
+            buffer_manager.create_buffer::<f32>(&storage_buffer_recipe, FORCE_MATRIX_SIZE as u64);
+        let poles_offsets = buffer_manager
+            .create_buffer::<Vec2>(&uniform_buffer_recipe, PARTICLE_POLES_AMOUNT as u64);
 
-            cell_populations_a: buffer_manager
-                .create_buffer::<u32>(&storage_buffer_recipe, TOTAL_CELL_COUNT as u64),
-            cell_populations_b: buffer_manager
-                .create_buffer::<u32>(&storage_buffer_recipe, TOTAL_CELL_COUNT as u64),
+        let (ping_pong_layout, fixed_layout) = Self::create_set_layouts(device_context);
 
-            migrations: buffer_manager
-                .create_buffer::<u32>(&storage_buffer_recipe, TOTAL_CELL_COUNT as u64),
+        let descriptor_pool = Self::create_descriptor_pool(device_context, 3, 10, 1);
 
-            force_matrix: buffer_manager
-                .create_buffer::<f32>(&storage_buffer_recipe, FORCE_MATRIX_SIZE as u64),
+        let [group_a_set, group_b_set, fixed_set] = device_context
+            .allocate_descriptor_sets(
+                descriptor_pool,
+                &[ping_pong_layout, ping_pong_layout, fixed_layout],
+            )
+            .try_into()
+            .unwrap();
 
-            poles_offsets: buffer_manager
-                .create_buffer::<Vec2>(&uniform_buffer_recipe, PARTICLE_POLES_AMOUNT as u64),
-        };
+        let (group_a, group_b) = Self::create_ping_pong_groups(
+            device_context,
+            buffer_manager,
+            &storage_buffer_recipe,
+            group_a_set,
+            group_b_set,
+        );
+
+        Self::write_buffers_onto_descriptor(
+            device_context,
+            fixed_set,
+            &[
+                (&migrations, vk::DescriptorType::STORAGE_BUFFER),
+                (&force_matrix, vk::DescriptorType::STORAGE_BUFFER),
+                (&poles_offsets, vk::DescriptorType::UNIFORM_BUFFER),
+            ],
+        );
 
         populate(
             device_context,
             buffer_manager,
-            &buffers.particles_a,
-            &buffers.cell_populations_a,
-            &buffers.force_matrix,
-            &buffers.poles_offsets,
+            &group_a.particles_buffer,
+            &group_a.cell_populations_buffer,
+            &force_matrix,
+            &poles_offsets,
         );
-
-        let (ping_pong_layout, fixed_layout) = Self::create_set_layouts(device_context);
-
-        let (descriptor_pool, forwards_set, backwards_set, fixed_set) =
-            Self::create_sets(device_context, ping_pong_layout, fixed_layout, &buffers);
 
         Storage {
             descriptor_pool,
-            buffers,
 
             ping_pong_layout,
-            forwards_set,
-            backwards_set,
+            group_a,
+            group_b,
 
             fixed_layout,
             fixed_set,
+            migrations,
+            force_matrix,
+            poles_offsets,
         }
     }
 
@@ -350,60 +354,57 @@ impl Storage {
         (ping_pong, fixed)
     }
 
-    fn create_sets(
+    fn create_ping_pong_groups(
         device_context: &DeviceContext,
-        ping_pong_layout: vk::DescriptorSetLayout,
-        fixed_layout: vk::DescriptorSetLayout,
-        buffers: &Buffers,
-    ) -> (
-        vk::DescriptorPool,
-        vk::DescriptorSet,
-        vk::DescriptorSet,
-        vk::DescriptorSet,
-    ) {
-        let descriptor_pool = Self::create_descriptor_pool(device_context, 3, 10, 1);
-
-        let [forwards_set, backwards_set, fixed_set] = device_context
-            .allocate_descriptor_sets(
-                descriptor_pool,
-                &[ping_pong_layout, ping_pong_layout, fixed_layout],
-            )
-            .try_into()
-            .unwrap();
+        buffer_manager: &mut BufferManager,
+        storage_buffer_recipe: &BufferRecipe,
+        group_a_set: vk::DescriptorSet,
+        group_b_set: vk::DescriptorSet,
+    ) -> (PingPongGroup, PingPongGroup) {
+        let group_a_particles_buffer =
+            buffer_manager.create_buffer::<Particle>(storage_buffer_recipe, TOTAL_CAPACITY as u64);
+        let group_a_cell_populations_buffer =
+            buffer_manager.create_buffer::<u32>(storage_buffer_recipe, TOTAL_CELL_COUNT as u64);
+        let group_b_particles_buffer =
+            buffer_manager.create_buffer::<Particle>(storage_buffer_recipe, TOTAL_CAPACITY as u64);
+        let group_b_cell_populations_buffer =
+            buffer_manager.create_buffer::<u32>(storage_buffer_recipe, TOTAL_CELL_COUNT as u64);
 
         use vk::DescriptorType as dt;
 
         Self::write_buffers_onto_descriptor(
             device_context,
-            forwards_set,
+            group_a_set,
             &[
-                (&buffers.particles_a, dt::STORAGE_BUFFER),
-                (&buffers.cell_populations_a, dt::STORAGE_BUFFER),
-                (&buffers.particles_b, dt::STORAGE_BUFFER),
-                (&buffers.cell_populations_b, dt::STORAGE_BUFFER),
+                (&group_a_particles_buffer, dt::STORAGE_BUFFER),
+                (&group_a_cell_populations_buffer, dt::STORAGE_BUFFER),
+                (&group_b_particles_buffer, dt::STORAGE_BUFFER),
+                (&group_b_cell_populations_buffer, dt::STORAGE_BUFFER),
             ],
         );
         Self::write_buffers_onto_descriptor(
             device_context,
-            backwards_set,
+            group_b_set,
             &[
-                (&buffers.particles_b, dt::STORAGE_BUFFER),
-                (&buffers.cell_populations_b, dt::STORAGE_BUFFER),
-                (&buffers.particles_a, dt::STORAGE_BUFFER),
-                (&buffers.cell_populations_a, dt::STORAGE_BUFFER),
-            ],
-        );
-        Self::write_buffers_onto_descriptor(
-            device_context,
-            fixed_set,
-            &[
-                (&buffers.migrations, dt::STORAGE_BUFFER),
-                (&buffers.force_matrix, dt::STORAGE_BUFFER),
-                (&buffers.poles_offsets, dt::UNIFORM_BUFFER),
+                (&group_b_particles_buffer, dt::STORAGE_BUFFER),
+                (&group_b_cell_populations_buffer, dt::STORAGE_BUFFER),
+                (&group_a_particles_buffer, dt::STORAGE_BUFFER),
+                (&group_a_cell_populations_buffer, dt::STORAGE_BUFFER),
             ],
         );
 
-        (descriptor_pool, forwards_set, backwards_set, fixed_set)
+        (
+            PingPongGroup {
+                particles_buffer: group_a_particles_buffer,
+                cell_populations_buffer: group_a_cell_populations_buffer,
+                descriptor_set: group_a_set,
+            },
+            PingPongGroup {
+                particles_buffer: group_b_particles_buffer,
+                cell_populations_buffer: group_b_cell_populations_buffer,
+                descriptor_set: group_b_set,
+            },
+        )
     }
 
     fn create_descriptor_set_layout<const N: usize>(
@@ -485,7 +486,11 @@ impl Storage {
     }
 
     pub fn destroy(self, device_context: &DeviceContext, buffer_manager: &mut BufferManager) {
-        self.buffers.destroy(buffer_manager);
+        self.group_a.destroy(buffer_manager);
+        self.group_b.destroy(buffer_manager);
+        buffer_manager.destroy_buffer(self.migrations);
+        buffer_manager.destroy_buffer(self.force_matrix);
+        buffer_manager.destroy_buffer(self.poles_offsets);
 
         unsafe {
             device_context

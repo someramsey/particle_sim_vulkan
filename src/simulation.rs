@@ -119,16 +119,13 @@ impl Simulation {
             self.step();
         }
 
-        let opposite_particles_set = match self.processor.direction {
-            Direction::Forward => self.storage.forwards_set,
-            Direction::Backward => self.storage.backwards_set,
+        let particles_set = match self.processor.direction {
+            Direction::Forward => self.storage.group_a.descriptor_set,
+            Direction::Backward => self.storage.group_b.descriptor_set,
         };
 
-        self.renderer.step(
-            &self.device_context,
-            opposite_particles_set,
-            self.storage.fixed_set,
-        );
+        self.renderer
+            .step(&self.device_context, particles_set, self.storage.fixed_set);
     }
 
     pub fn step(&mut self) {

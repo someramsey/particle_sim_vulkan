@@ -171,7 +171,7 @@ impl Physics {
             );
             device.cmd_fill_buffer(
                 command_buffer,
-                storage.buffers.migrations.handle,
+                storage.migrations.handle,
                 0,
                 vk::WHOLE_SIZE,
                 0,
