@@ -11,9 +11,23 @@ fn main() {
     fs::create_dir_all(&out_dir).expect("Failed to create out directory");
 
     let mut options = CompileOptions::new().expect("Failed to create options");
-    
+
     options.set_target_env(TargetEnv::Vulkan, EnvVersion::Vulkan1_2 as u32);
     options.set_optimization_level(OptimizationLevel::Performance);
+    options.set_include_callback(|requested, _include_type, requesting, _depth| {
+        let path = Path::new(requesting)
+            .parent()
+            .ok_or("Including file has no parent directory")?
+            .join(requested);
+
+        let content = fs::read_to_string(&path)
+            .map_err(|err| format!("Failed to read {}: {err}", path.display()))?;
+
+        Ok(shaderc::ResolvedInclude {
+            resolved_name: path.to_string_lossy().into_owned(),
+            content,
+        })
+    });
 
     let compiler = Compiler::new().expect("Failed to create compiler");
     compile_dir(&compiler, &options, Path::new(SHADERS_SRC), &out_dir);
