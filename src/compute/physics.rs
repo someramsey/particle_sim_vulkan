@@ -5,27 +5,32 @@ use ash::vk;
 use crate::{
     device_context::DeviceContext,
     shader_file::include_shader_file,
-    storage::{CELL_CAPACITY, Storage},
+    storage::{
+        CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS,
+        PARTICLE_BODY_REPULSION_INNER_RANGE, PARTICLE_BODY_REPULSION_OUTER_RANGE,
+        PARTICLE_BODY_REPULSION_STRENGTH, PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE,
+        PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Storage,
+    },
 };
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct PushConstants {
-    pub deltatime: f32,
+struct PushConstants {
+    deltatime: f32,
 
-    pub particle_type_amount: u32,
-    pub particle_pole_amount: u32,
+    particle_type_amount: u32,
+    particle_pole_amount: u32,
 
-    pub pole_forces_outer_range: f32,
-    pub pole_forces_inner_range: f32,
-    pub body_radius: f32,
-    pub body_repulsion_strength: f32,
-    pub body_repulsion_falloff_scale: f32,
-    pub body_repulsion_falloff_offset: f32,
+    pole_forces_outer_range: f32,
+    pole_forces_inner_range: f32,
+    body_radius: f32,
+    body_repulsion_strength: f32,
+    body_repulsion_falloff_scale: f32,
+    body_repulsion_falloff_offset: f32,
 
-    pub cell_width: f32,
-    pub grid_width: f32,
-    pub grid_cells: u32,
+    cell_width: f32,
+    grid_width: f32,
+    grid_cells: u32,
 }
 
 #[repr(C)]
@@ -103,7 +108,68 @@ impl Physics {
         }
     }
 
-    pub fn record(&self, device: &ash::Device, command_buffer: vk::CommandBuffer) {}
+    pub fn record(
+        &self,
+        device: &ash::Device,
+        command_buffer: vk::CommandBuffer,
+        fixed_set: vk::DescriptorSet,
+        ping_pong_set: vk::DescriptorSet,
+    ) {
+        const BODY_REPULSION_FALLOFF_SCALE: f32 = 1.0
+            / ((PARTICLE_BODY_REPULSION_OUTER_RANGE * PARTICLE_BODY_REPULSION_OUTER_RANGE)
+                - (PARTICLE_BODY_REPULSION_INNER_RANGE * PARTICLE_BODY_REPULSION_INNER_RANGE));
+
+        const BODY_REPULSION_FALLOFF_OFFSET: f32 = (PARTICLE_BODY_REPULSION_OUTER_RANGE
+            * PARTICLE_BODY_REPULSION_OUTER_RANGE)
+            * BODY_REPULSION_FALLOFF_SCALE;
+
+        let push_constants = PushConstants {
+            deltatime: SIM_DELTATIME,
+
+            particle_type_amount: PARTICLE_TYPE_AMOUNT,
+            particle_pole_amount: PARTICLE_POLES_AMOUNT,
+
+            pole_forces_outer_range: PARTICLE_POLES_FORCE_OUTER_RANGE,
+
+            pole_forces_inner_range: PARTICLE_POLES_FORCE_INNER_RANGE,
+
+            body_radius: PARTICLE_BODY_RADIUS,
+            body_repulsion_strength: PARTICLE_BODY_REPULSION_STRENGTH,
+            body_repulsion_falloff_scale: BODY_REPULSION_FALLOFF_SCALE,
+            body_repulsion_falloff_offset: BODY_REPULSION_FALLOFF_OFFSET,
+            cell_width: CELL_WIDTH,
+            grid_width: GRID_WIDTH,
+            grid_cells: GRID_CELLS,
+        };
+        let push_constants_bytes = bytemuck::bytes_of(&push_constants);
+
+        unsafe {
+            device.cmd_bind_pipeline(
+                command_buffer,
+                vk::PipelineBindPoint::COMPUTE,
+                self.pipeline,
+            );
+
+            device.cmd_bind_descriptor_sets(
+                command_buffer,
+                vk::PipelineBindPoint::COMPUTE,
+                self.pipeline_layout,
+                0,
+                &[fixed_set, ping_pong_set],
+                &[],
+            );
+
+            device.cmd_push_constants(
+                command_buffer,
+                self.pipeline_layout,
+                vk::ShaderStageFlags::COMPUTE,
+                0,
+                push_constants_bytes,
+            );
+            
+            device.cmd_dispatch(command_buffer, GRID_CELLS * GRID_CELLS, 1, 1);
+        }
+    }
 
     pub fn destroy(self, device: &ash::Device) {
         unsafe {

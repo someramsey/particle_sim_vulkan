@@ -6,12 +6,7 @@ use crate::{
         physics::Physics,
     },
     device_context::DeviceContext,
-    storage::{
-        CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS,
-        PARTICLE_BODY_REPULSION_INNER_RANGE, PARTICLE_BODY_REPULSION_OUTER_RANGE,
-        PARTICLE_BODY_REPULSION_STRENGTH, PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE,
-        PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Storage,
-    },
+    storage::{GRID_CELLS, Storage},
     time_recorder::{TimeRecorder, TimestampTicket},
 };
 
@@ -106,34 +101,6 @@ impl Processor {
             self.direction = self.direction.invert();
         }
 
-        const BODY_REPULSION_FALLOFF_SCALE: f32 = 1.0
-            / ((PARTICLE_BODY_REPULSION_OUTER_RANGE * PARTICLE_BODY_REPULSION_OUTER_RANGE)
-                - (PARTICLE_BODY_REPULSION_INNER_RANGE * PARTICLE_BODY_REPULSION_INNER_RANGE));
-
-        const BODY_REPULSION_FALLOFF_OFFSET: f32 = (PARTICLE_BODY_REPULSION_OUTER_RANGE
-            * PARTICLE_BODY_REPULSION_OUTER_RANGE)
-            * BODY_REPULSION_FALLOFF_SCALE;
-
-        let push_constants = crate::compute::physics::PushConstants {
-            deltatime: SIM_DELTATIME,
-
-            particle_type_amount: PARTICLE_TYPE_AMOUNT,
-            particle_pole_amount: PARTICLE_POLES_AMOUNT,
-
-            pole_forces_outer_range: PARTICLE_POLES_FORCE_OUTER_RANGE,
-
-            pole_forces_inner_range: PARTICLE_POLES_FORCE_INNER_RANGE,
-
-            body_radius: PARTICLE_BODY_RADIUS,
-            body_repulsion_strength: PARTICLE_BODY_REPULSION_STRENGTH,
-            body_repulsion_falloff_scale: BODY_REPULSION_FALLOFF_SCALE,
-            body_repulsion_falloff_offset: BODY_REPULSION_FALLOFF_OFFSET,
-            cell_width: CELL_WIDTH,
-            grid_width: GRID_WIDTH,
-            grid_cells: GRID_CELLS,
-        };
-        let push_constants_bytes = bytemuck::bytes_of(&push_constants);
-
         unsafe {
             let info = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
@@ -199,33 +166,17 @@ impl Processor {
                 &vk::DependencyInfo::default().memory_barriers(&before_dispatch),
             );
 
-            device.cmd_bind_pipeline(
-                self.command_buffer,
-                vk::PipelineBindPoint::COMPUTE,
-                self.physics.pipeline,
-            );
-
             let ping_pong_set = match self.direction {
                 Direction::Forward => storage.forwards_set,
                 Direction::Backward => storage.backwards_set,
             };
 
-            device.cmd_bind_descriptor_sets(
+            self.physics.record(
+                device,
                 self.command_buffer,
-                vk::PipelineBindPoint::COMPUTE,
-                self.physics.pipeline_layout,
-                0,
-                &[storage.fixed_set, ping_pong_set],
-                &[],
+                storage.fixed_set,
+                ping_pong_set,
             );
-            device.cmd_push_constants(
-                self.command_buffer,
-                self.physics.pipeline_layout,
-                vk::ShaderStageFlags::COMPUTE,
-                0,
-                push_constants_bytes,
-            );
-            device.cmd_dispatch(self.command_buffer, GRID_CELLS * GRID_CELLS, 1, 1);
 
             self.time_recorder
                 .record_end(device, self.command_buffer, self.timestamp_ticket);
