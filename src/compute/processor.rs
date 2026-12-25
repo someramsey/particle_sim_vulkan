@@ -1,50 +1,19 @@
 use ash::vk;
-use std::mem::offset_of;
 
 use crate::{
-    compute::force_tool::{Force, ForceTool},
+    compute::{
+        force_tool::{Force, ForceTool},
+        physics::Physics,
+    },
     device_context::DeviceContext,
-    shader_file::include_shader_file,
     storage::{
-        CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS,
+        CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS,
         PARTICLE_BODY_REPULSION_INNER_RANGE, PARTICLE_BODY_REPULSION_OUTER_RANGE,
         PARTICLE_BODY_REPULSION_STRENGTH, PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE,
         PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Storage,
     },
     time_recorder::{TimeRecorder, TimestampTicket},
 };
-
-#[repr(C)]
-#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-struct PushConstants {
-    deltatime: f32,
-
-    particle_type_amount: u32,
-    particle_pole_amount: u32,
-
-    pole_forces_outer_range: f32,
-    pole_forces_inner_range: f32,
-    body_radius: f32,
-    body_repulsion_strength: f32,
-    body_repulsion_falloff_scale: f32,
-    body_repulsion_falloff_offset: f32,
-
-    cell_width: f32,
-    grid_width: f32,
-    grid_cells: u32,
-}
-
-#[repr(C)]
-#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-struct SpecializationConstants {
-    cell_capacity: u32,
-}
-
-const SPECIALIZATION_MAP: [vk::SpecializationMapEntry; 1] = [vk::SpecializationMapEntry {
-    constant_id: 0,
-    offset: offset_of!(SpecializationConstants, cell_capacity) as u32,
-    size: size_of::<u32>(),
-}];
 
 #[derive(Copy, Clone)]
 pub enum Direction {
@@ -62,9 +31,6 @@ impl Direction {
 }
 
 pub struct Processor {
-    pipeline: vk::Pipeline,
-    pipeline_layout: vk::PipelineLayout,
-
     command_pool: vk::CommandPool,
     command_buffer: vk::CommandBuffer,
     is_done_fence: vk::Fence,
@@ -75,6 +41,8 @@ pub struct Processor {
     timestamp_ticket: TimestampTicket,
 
     pub direction: Direction,
+
+    physics: Physics,
     force_tool: ForceTool,
 }
 
@@ -97,77 +65,22 @@ impl Processor {
                 .unwrap()
         };
 
-        let (pipeline, pipeline_layout) = Self::create_pipeline(device_context, storage);
-
         let mut time_recorder = TimeRecorder::new(device_context, 1);
         let timestamp_ticket = time_recorder.create_timestamp_ticket();
 
+        let physics = Physics::new(device_context, storage);
         let force_tool = ForceTool::new(device_context, storage);
 
         Processor {
             command_pool,
             command_buffer,
-            pipeline,
-            pipeline_layout,
             direction: Direction::Forward,
             is_done_fence,
             step_in_flight: false,
             time_recorder,
             timestamp_ticket,
+            physics,
             force_tool,
-        }
-    }
-
-    fn create_pipeline(
-        device_context: &DeviceContext,
-        storage: &Storage,
-    ) -> (vk::Pipeline, vk::PipelineLayout) {
-        let device = &device_context.logical_device;
-
-        let set_layouts = [storage.fixed_layout, storage.ping_pong_layout];
-        let push_ranges = [vk::PushConstantRange::default()
-            .stage_flags(vk::ShaderStageFlags::COMPUTE)
-            .offset(0)
-            .size(size_of::<PushConstants>() as u32)];
-
-        let layout = unsafe {
-            device
-                .create_pipeline_layout(
-                    &vk::PipelineLayoutCreateInfo::default()
-                        .set_layouts(&set_layouts)
-                        .push_constant_ranges(&push_ranges),
-                    None,
-                )
-                .unwrap()
-        };
-
-        let module =
-            device_context.create_shader_module(include_shader_file!("compute.physics.main.spv"));
-
-        let specialization_constants = SpecializationConstants {
-            cell_capacity: CELL_CAPACITY,
-        };
-
-        let specialization_info = &vk::SpecializationInfo::default()
-            .data(bytemuck::bytes_of(&specialization_constants))
-            .map_entries(&SPECIALIZATION_MAP);
-
-        let stage = vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::COMPUTE)
-            .module(module)
-            .specialization_info(specialization_info)
-            .name(c"main");
-
-        let info = vk::ComputePipelineCreateInfo::default()
-            .stage(stage)
-            .layout(layout);
-
-        unsafe {
-            let pipeline = device
-                .create_compute_pipelines(vk::PipelineCache::null(), &[info], None)
-                .unwrap()[0];
-            device.destroy_shader_module(module, None);
-            (pipeline, layout)
         }
     }
 
@@ -201,7 +114,7 @@ impl Processor {
             * PARTICLE_BODY_REPULSION_OUTER_RANGE)
             * BODY_REPULSION_FALLOFF_SCALE;
 
-        let push_constants = PushConstants {
+        let push_constants = crate::compute::physics::PushConstants {
             deltatime: SIM_DELTATIME,
 
             particle_type_amount: PARTICLE_TYPE_AMOUNT,
@@ -289,7 +202,7 @@ impl Processor {
             device.cmd_bind_pipeline(
                 self.command_buffer,
                 vk::PipelineBindPoint::COMPUTE,
-                self.pipeline,
+                self.physics.pipeline,
             );
 
             let ping_pong_set = match self.direction {
@@ -300,14 +213,14 @@ impl Processor {
             device.cmd_bind_descriptor_sets(
                 self.command_buffer,
                 vk::PipelineBindPoint::COMPUTE,
-                self.pipeline_layout,
+                self.physics.pipeline_layout,
                 0,
                 &[storage.fixed_set, ping_pong_set],
                 &[],
             );
             device.cmd_push_constants(
                 self.command_buffer,
-                self.pipeline_layout,
+                self.physics.pipeline_layout,
                 vk::ShaderStageFlags::COMPUTE,
                 0,
                 push_constants_bytes,
@@ -348,13 +261,13 @@ impl Processor {
 
     pub fn destroy(self, device: &ash::Device) {
         self.time_recorder.destroy(device);
+
         self.force_tool.destroy(device);
+        self.physics.destroy(device);
 
         unsafe {
             device.destroy_fence(self.is_done_fence, None);
             device.destroy_command_pool(self.command_pool, None);
-            device.destroy_pipeline(self.pipeline, None);
-            device.destroy_pipeline_layout(self.pipeline_layout, None);
         }
     }
 }
