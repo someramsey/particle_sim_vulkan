@@ -1,7 +1,8 @@
 import "../particle";
 import "../grid";
 
-static const uint CELL_CAPACITY = 96;
+[vk::constant_id(0)]
+const uint CELL_CAPACITY;
 
 struct PushConstants
 {
@@ -25,7 +26,7 @@ StructuredBuffer<uint, ScalarDataLayout> cellPopulationOutput;
 
 uint queryPopulationOfCell(CellIndex cellIndex)
 {
-    return min(cellPopulationOutput[cellIndex.value], params.grid.cellCapacity);
+    return min(cellPopulationOutput[cellIndex.value], CELL_CAPACITY);
 }
 
 [shader("compute")]
@@ -44,7 +45,7 @@ void main(uint3 groupId: SV_GroupID, uint3 groupThreadId: SV_GroupThreadID)
     if (slotInCell >= queryPopulationOfCell(cellIndex))
         return;
 
-    GridSlotIndex slot = GridSlotIndex.fromCellIndexAndSlotIndexInCell(params.grid, cellIndex, slotInCell);
+    GridSlotIndex slot = GridSlotIndex.fromCellIndexAndSlotIndexInCell(params.grid, CELL_CAPACITY, cellIndex, slotInCell);
     Particle particle = slot.retrieve(particlesOutput);
 
     float2 delta = wrappedCell.unwrapWorldPosition(particle.position) - params.clickPosition;

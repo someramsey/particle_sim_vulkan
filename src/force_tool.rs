@@ -1,8 +1,12 @@
+use std::mem::offset_of;
+
 use ash::vk;
 use glam::Vec2;
 
 use crate::{
-    device_context::DeviceContext, shader_file::include_shader_file, storage::{CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, SIM_DELTATIME, Storage},
+    device_context::DeviceContext,
+    shader_file::include_shader_file,
+    storage::{CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, SIM_DELTATIME, Storage},
 };
 
 pub struct Force {
@@ -24,9 +28,20 @@ struct PushConstants {
 
     cell_width: f32,
     grid_width: f32,
-    cell_capacity: u32,
     grid_cells: u32,
 }
+
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct SpecializationConstants {
+    cell_capacity: u32,
+}
+
+const SPECIALIZATION_MAP: [vk::SpecializationMapEntry; 1] = [vk::SpecializationMapEntry {
+    constant_id: 0,
+    offset: offset_of!(SpecializationConstants, cell_capacity) as u32,
+    size: size_of::<u32>(),
+}];
 
 pub struct ForceTool {
     pipeline: vk::Pipeline,
@@ -57,9 +72,18 @@ impl ForceTool {
         let module = device_context
             .create_shader_module(include_shader_file!("compute.force_tool.main.spv"));
 
+        let specialization_constants = SpecializationConstants {
+            cell_capacity: CELL_CAPACITY,
+        };
+
+        let specialization_info = vk::SpecializationInfo::default()
+            .data(bytemuck::bytes_of(&specialization_constants))
+            .map_entries(&SPECIALIZATION_MAP);
+
         let stage = vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::COMPUTE)
             .module(module)
+            .specialization_info(&specialization_info)
             .name(c"main");
 
         let info = vk::ComputePipelineCreateInfo::default()
@@ -100,7 +124,6 @@ impl ForceTool {
 
             cell_width: CELL_WIDTH,
             grid_width: GRID_WIDTH,
-            cell_capacity: CELL_CAPACITY,
             grid_cells: GRID_CELLS,
 
             cell_reach,

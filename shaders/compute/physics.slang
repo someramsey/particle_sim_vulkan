@@ -6,7 +6,9 @@ static const float DAMPING = 0.995;
 static const float PARTICLE_MASS = 1.0;
 static const float MOMENT_OF_INERTIA = 0.5;
 static const float CELL_INNER_FRACTION = 0.999;
-static const uint CELL_CAPACITY = 96;
+
+[vk::constant_id(0)]
+const uint CELL_CAPACITY;
 
 struct PushConstants
 {
@@ -26,20 +28,6 @@ struct PushConstants
 
     GridParams grid;
 };
-
-struct ForceAndTorque
-{
-    float2 force = float2(0.0);
-    float torque = 0.0;
-
-    [mutating]
-    void accumulate(ForceAndTorque other)
-    {
-        force += other.force;
-        torque += other.torque;
-    }
-};
-
 typealias PoleOffsets = float2[MAX_PARTICLE_POLES];
 
 [[vk::push_constant]]
@@ -61,6 +49,19 @@ RWStructuredBuffer<Particle, ScalarDataLayout> particlesOutput;
 [[vk::binding(3, 1)]]
 RWStructuredBuffer<uint, ScalarDataLayout> cellPopulationOutput;
 
+struct ForceAndTorque
+{
+    float2 force = float2(0.0);
+    float torque = 0.0;
+
+    [mutating]
+    void accumulate(ForceAndTorque other)
+    {
+        force += other.force;
+        torque += other.torque;
+    }
+};
+
 float maxInteractionRange()
 {
     return params.poleForcesOuterRange + 2.0 * params.bodyRadius;
@@ -75,7 +76,7 @@ float2 clampToCell(float2 position, CellCoordinate cell)
 
 uint queryPopulationOfCell(CellIndex cellIndex)
 {
-    return min(cellPopulationInput[cellIndex.value], params.grid.cellCapacity);
+    return min(cellPopulationInput[cellIndex.value], CELL_CAPACITY);
 }
 
 float queryPoleInteractionStrength(uint typeA, uint typeB, uint poleA, uint poleB)
@@ -180,7 +181,7 @@ ForceAndTorque handleInteractionsWithinCell(GridSlotIndex ownSlot, Particle self
 
     for (uint slotInCell = 0; slotInCell < population; slotInCell++)
     {
-        GridSlotIndex otherSlot = GridSlotIndex.fromCellIndexAndSlotIndexInCell(params.grid, cellIndex, slotInCell);
+        GridSlotIndex otherSlot = GridSlotIndex.fromCellIndexAndSlotIndexInCell(params.grid, CELL_CAPACITY, cellIndex, slotInCell);
         if (otherSlot.value == ownSlot.value)
             continue;
 
@@ -260,7 +261,7 @@ bool checkCellHasFreeSlots(CellIndex cellIndex)
     InterlockedAdd(cellMigrations[cellIndex.value], 1, entryRank);
 
     // only as many as there were free slots may enter
-    uint freeSlots = params.grid.cellCapacity - queryPopulationOfCell(cellIndex);
+    uint freeSlots = CELL_CAPACITY - queryPopulationOfCell(cellIndex);
     return entryRank < freeSlots;
 }
 
@@ -283,7 +284,7 @@ void pushParticleIntoCell(Particle particle, CellIndex cellIndex)
     uint claimedSlotInCell;
     InterlockedAdd(cellPopulationOutput[cellIndex.value], 1, claimedSlotInCell);
 
-    GridSlotIndex slot = GridSlotIndex.fromCellIndexAndSlotIndexInCell(params.grid, cellIndex, claimedSlotInCell);
+    GridSlotIndex slot = GridSlotIndex.fromCellIndexAndSlotIndexInCell(params.grid, CELL_CAPACITY, cellIndex, claimedSlotInCell);
     particlesOutput[slot.value] = particle;
 }
 
@@ -297,7 +298,7 @@ void main(uint3 groupId: SV_GroupID, uint3 groupThreadId: SV_GroupThreadID)
     if (slotIndexInCell >= queryPopulationOfCell(currentCellIndex))
         return;
 
-    GridSlotIndex ownSlot = GridSlotIndex.fromCellIndexAndSlotIndexInCell(params.grid, currentCellIndex, slotIndexInCell);
+    GridSlotIndex ownSlot = GridSlotIndex.fromCellIndexAndSlotIndexInCell(params.grid, CELL_CAPACITY, currentCellIndex, slotIndexInCell);
 
     Particle self = ownSlot.retrieve(particlesInput);
     CellCoordinate ownCell = CellCoordinate.cellIndexToCellCoordinate(params.grid, currentCellIndex.value);

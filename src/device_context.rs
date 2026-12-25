@@ -30,6 +30,7 @@ fn get_required_features<'a>(
         &mut features12.scalar_block_layout,
         &mut features13.synchronization2,
         &mut features13.dynamic_rendering,
+        &mut features13.maintenance4,
     ]
     .into_iter()
 }

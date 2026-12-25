@@ -20,7 +20,7 @@ pub const PARTICLE_POLES_FORCE_OUTER_RANGE: f32 = 7.0; //keep below cell width
 pub const PARTICLE_POLES_FORCE_INNER_RANGE: f32 = 0.07;
 
 pub const CELL_WIDTH: f32 = PARTICLE_BODY_RADIUS * 12.0;
-pub const CELL_CAPACITY: u32 = 96; //sync with shader
+pub const CELL_CAPACITY: u32 = 96;
 pub const GRID_CELLS: u32 = 30;
 
 pub const GRID_WIDTH: f32 = GRID_CELLS as f32 * CELL_WIDTH;
@@ -98,8 +98,8 @@ fn populate(
         matrix
     };
 
-    let pole_offsets: [Vec2; PARTICLE_POLES_AMOUNT as usize] = std::array::from_fn(|k| {
-        let angle = std::f32::consts::TAU * k as f32 / PARTICLE_POLES_AMOUNT as f32;
+    let pole_offsets: [Vec2; PARTICLE_POLES_AMOUNT as usize] = std::array::from_fn(|index| {
+        let angle = std::f32::consts::TAU * index as f32 / PARTICLE_POLES_AMOUNT as f32;
         Vec2::from_angle(angle) * PARTICLE_BODY_RADIUS
     });
 

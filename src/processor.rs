@@ -1,14 +1,22 @@
 use ash::vk;
+use std::mem::offset_of;
 
 use crate::{
-    device_context::DeviceContext, force_tool::{Force, ForceTool}, shader_file::include_shader_file, storage::{
-        CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS, PARTICLE_BODY_REPULSION_INNER_RANGE, PARTICLE_BODY_REPULSION_OUTER_RANGE, PARTICLE_BODY_REPULSION_STRENGTH, PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE, PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Storage,
-    }, time_recorder::{TimeRecorder, TimestampTicket},
+    device_context::DeviceContext,
+    force_tool::{Force, ForceTool},
+    shader_file::include_shader_file,
+    storage::{
+        CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS,
+        PARTICLE_BODY_REPULSION_INNER_RANGE, PARTICLE_BODY_REPULSION_OUTER_RANGE,
+        PARTICLE_BODY_REPULSION_STRENGTH, PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE,
+        PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Storage,
+    },
+    time_recorder::{TimeRecorder, TimestampTicket},
 };
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-struct ComputePushConstants {
+struct PushConstants {
     deltatime: f32,
 
     particle_type_amount: u32,
@@ -23,9 +31,20 @@ struct ComputePushConstants {
 
     cell_width: f32,
     grid_width: f32,
-    cell_capacity: u32,
     grid_cells: u32,
 }
+
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct SpecializationConstants {
+    cell_capacity: u32,
+}
+
+const SPECIALIZATION_MAP: [vk::SpecializationMapEntry; 1] = [vk::SpecializationMapEntry {
+    constant_id: 0,
+    offset: offset_of!(SpecializationConstants, cell_capacity) as u32,
+    size: size_of::<u32>(),
+}];
 
 #[derive(Copy, Clone)]
 pub enum Direction {
@@ -109,7 +128,7 @@ impl Processor {
         let push_ranges = [vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::COMPUTE)
             .offset(0)
-            .size(size_of::<ComputePushConstants>() as u32)];
+            .size(size_of::<PushConstants>() as u32)];
 
         let layout = unsafe {
             device
@@ -125,9 +144,18 @@ impl Processor {
         let module =
             device_context.create_shader_module(include_shader_file!("compute.physics.main.spv"));
 
+        let specialization_constants = SpecializationConstants {
+            cell_capacity: CELL_CAPACITY,
+        };
+
+        let specialization_info = &vk::SpecializationInfo::default()
+            .data(bytemuck::bytes_of(&specialization_constants))
+            .map_entries(&SPECIALIZATION_MAP);
+
         let stage = vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::COMPUTE)
             .module(module)
+            .specialization_info(specialization_info)
             .name(c"main");
 
         let info = vk::ComputePipelineCreateInfo::default()
@@ -173,7 +201,7 @@ impl Processor {
             * PARTICLE_BODY_REPULSION_OUTER_RANGE)
             * BODY_REPULSION_FALLOFF_SCALE;
 
-        let push_constants = ComputePushConstants {
+        let push_constants = PushConstants {
             deltatime: SIM_DELTATIME,
 
             particle_type_amount: PARTICLE_TYPE_AMOUNT,
@@ -189,7 +217,6 @@ impl Processor {
             body_repulsion_falloff_offset: BODY_REPULSION_FALLOFF_OFFSET,
             cell_width: CELL_WIDTH,
             grid_width: GRID_WIDTH,
-            cell_capacity: CELL_CAPACITY,
             grid_cells: GRID_CELLS,
         };
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
