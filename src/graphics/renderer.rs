@@ -162,6 +162,8 @@ impl Renderer {
         }
     }
 
+
+    //TODO: move to device context
     fn image_barrier(
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,

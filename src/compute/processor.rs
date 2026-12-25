@@ -108,96 +108,59 @@ impl Processor {
             device
                 .begin_command_buffer(self.command_buffer, &info)
                 .unwrap();
+            {
+                self.time_recorder
+                    .collect(device, self.command_buffer, self.timestamp_ticket);
 
-            self.time_recorder
-                .collect(device, self.command_buffer, self.timestamp_ticket);
+                self.time_recorder
+                    .record_begin(device, self.command_buffer, self.timestamp_ticket);
 
-            self.time_recorder
-                .record_begin(device, self.command_buffer, self.timestamp_ticket);
+                //TODO: put forward and backward buffer selection and descriptor set selection into a single struct
+                let target_cell_populations_buffer = match self.direction {
+                    Direction::Forward => &storage.buffers.cell_populations_b,
+                    Direction::Backward => &storage.buffers.cell_populations_a,
+                };
 
-            let before_fill = [vk::MemoryBarrier2::default()
-                .src_stage_mask(
-                    vk::PipelineStageFlags2::COMPUTE_SHADER
-                        | vk::PipelineStageFlags2::VERTEX_SHADER,
-                )
-                .src_access_mask(
-                    vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE,
-                )
-                .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
-                .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)];
-            device.cmd_pipeline_barrier2(
-                self.command_buffer,
-                &vk::DependencyInfo::default().memory_barriers(&before_fill),
-            );
+                let target_ping_pong_set = match self.direction {
+                    Direction::Forward => storage.forwards_set,
+                    Direction::Backward => storage.backwards_set,
+                };
 
-            let target_cell_populations_buffer = match self.direction {
-                Direction::Forward => &storage.buffers.cell_populations_b,
-                Direction::Backward => &storage.buffers.cell_populations_a,
-            };
+                self.physics.record(
+                    device_context,
+                    self.command_buffer,
+                    storage.fixed_set,
+                    target_ping_pong_set,
+                    target_cell_populations_buffer,
+                    storage,
+                );
 
-            device.cmd_fill_buffer(
-                self.command_buffer,
-                target_cell_populations_buffer.handle,
-                0,
-                vk::WHOLE_SIZE,
-                0,
-            );
-            device.cmd_fill_buffer(
-                self.command_buffer,
-                storage.buffers.migrations.handle,
-                0,
-                vk::WHOLE_SIZE,
-                0,
-            );
+                self.time_recorder
+                    .record_end(device, self.command_buffer, self.timestamp_ticket);
 
-            let before_dispatch = [vk::MemoryBarrier2::default()
-                .src_stage_mask(
-                    vk::PipelineStageFlags2::TRANSFER | vk::PipelineStageFlags2::COMPUTE_SHADER,
-                )
-                .src_access_mask(
-                    vk::AccessFlags2::TRANSFER_WRITE | vk::AccessFlags2::SHADER_STORAGE_WRITE,
-                )
-                .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
-                .dst_access_mask(
-                    vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE,
-                )];
-            device.cmd_pipeline_barrier2(
-                self.command_buffer,
-                &vk::DependencyInfo::default().memory_barriers(&before_dispatch),
-            );
+                device_context.memory_barrier(
+                    self.command_buffer,
+                    (
+                        vk::PipelineStageFlags2::COMPUTE_SHADER,
+                        vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                    ),
+                    (
+                        vk::PipelineStageFlags2::COMPUTE_SHADER,
+                        vk::AccessFlags2::SHADER_STORAGE_READ
+                            | vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                    ),
+                );
 
-            let ping_pong_set = match self.direction {
-                Direction::Forward => storage.forwards_set,
-                Direction::Backward => storage.backwards_set,
-            };
-
-            self.physics.record(
-                device,
-                self.command_buffer,
-                storage.fixed_set,
-                ping_pong_set,
-            );
-
-            self.time_recorder
-                .record_end(device, self.command_buffer, self.timestamp_ticket);
-
-            let before_force_tool = [vk::MemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
-                .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)
-                .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
-                .dst_access_mask(
-                    vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE,
-                )];
-            device.cmd_pipeline_barrier2(
-                self.command_buffer,
-                &vk::DependencyInfo::default().memory_barriers(&before_force_tool),
-            );
-
-            if let Some(force) = force {
-                self.force_tool
-                    .record(device, self.command_buffer, ping_pong_set, force);
+                if let Some(force) = force {
+                    self.force_tool.record(
+                        device,
+                        self.command_buffer,
+                        target_ping_pong_set,
+                        force,
+                    );
+                }
             }
-
+            
             device.end_command_buffer(self.command_buffer).unwrap();
 
             let command_buffers = [self.command_buffer];
