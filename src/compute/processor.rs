@@ -2,8 +2,8 @@ use ash::vk;
 use std::mem::offset_of;
 
 use crate::{
+    compute::force_tool::{Force, ForceTool},
     device_context::DeviceContext,
-    force_tool::{Force, ForceTool},
     shader_file::include_shader_file,
     storage::{
         CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS,
