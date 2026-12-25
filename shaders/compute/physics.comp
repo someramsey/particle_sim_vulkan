@@ -1,0 +1,299 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_scalar_block_layout : require
+
+#include "../grid.glsl"
+#include "../particle.glsl"
+#include "../utils/math.glsl"
+
+const float DAMPING = 0.995;
+const float PARTICLE_MASS = 1.0;
+const float MOMENT_OF_INERTIA = 0.5;
+const float CELL_INNER_FRACTION = 0.999;
+
+layout(constant_id = 0) const uint CELL_CAPACITY = 32;
+layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant, scalar) uniform PushConstants {
+    float deltaTime;
+
+    uint particleTypeAmount;
+    uint particlePoleAmount;
+
+    float poleForcesOuterRange;
+    float poleForcesInnerRange;
+
+    float bodyRadius;
+    float bodyRepulsionStrength;
+    float bodyRepulsionFalloffScale; // 1 / (maxreach^2 - minreach^2)
+    float bodyRepulsionFalloffOffset; // maxreach^2 * bodyRepulsionFalloffScale
+
+    GridParams grid;
+}
+params;
+
+layout(set = 0, binding = 0, scalar) buffer CellMigrations {
+    uint cellMigrations[];
+};
+layout(set = 0, binding = 1, scalar) buffer PoleInteractionForceMatrix {
+    float poleInteractionForceMatrix[];
+};
+layout(set = 0, binding = 2, scalar) uniform PoleOffsets {
+    vec2 poleOffsets[MAX_PARTICLE_POLES];
+};
+
+layout(set = 1, binding = 0, scalar) readonly buffer ParticlesInput {
+    Particle particlesInput[];
+};
+layout(set = 1, binding = 1, scalar) readonly buffer CellPopulationInput {
+    uint cellPopulationInput[];
+};
+layout(set = 1, binding = 2, scalar) buffer ParticlesOutput {
+    Particle particlesOutput[];
+};
+layout(set = 1, binding = 3, scalar) buffer CellPopulationOutput {
+    uint cellPopulationOutput[];
+};
+
+struct ForceAndTorque {
+    vec2 force;
+    float torque;
+};
+
+void accumulate(inout ForceAndTorque total, ForceAndTorque other) {
+    total.force += other.force;
+    total.torque += other.torque;
+}
+
+float maxInteractionRange() {
+    return params.poleForcesOuterRange + 2.0 * params.bodyRadius;
+}
+
+vec2 clampToCell(vec2 position, CellCoordinate cell) {
+    vec2 cellMin = vec2(cell.value) * params.grid.cellWorldSize;
+    vec2 cellMax = cellMin + params.grid.cellWorldSize * CELL_INNER_FRACTION;
+    return clamp(position, cellMin, cellMax);
+}
+
+uint queryPopulationOfCell(CellIndex cellIndex) {
+    return min(cellPopulationInput[cellIndex.value], CELL_CAPACITY);
+}
+
+float queryPoleInteractionStrength(uint typeA, uint typeB, uint poleA,
+    uint poleB) {
+    const uint poleAStride = MAX_PARTICLE_POLES; // aligned by poleB variants
+    const uint typeBStride = MAX_PARTICLE_POLES * poleAStride;
+    uint typeAStride = params.particleTypeAmount * typeBStride;
+
+    uint index =
+        typeA * typeAStride + typeB * typeBStride + poleA * poleAStride + poleB;
+
+    return poleInteractionForceMatrix[index];
+}
+
+void generatePoleWorldOffsets(float rotation, out vec2 worldOffsets[MAX_PARTICLE_POLES]) {
+    float sine = sin(rotation);
+    float cosine = cos(rotation);
+
+    for (uint pole = 0; pole < params.particlePoleAmount; pole++)
+        worldOffsets[pole] = rotateVec2(poleOffsets[pole], sine, cosine);
+}
+
+vec2 handleBodyRepulsion(vec2 selfToOther) {
+    float distanceSq = dot(selfToOther, selfToOther);
+    float falloff = clamp(params.bodyRepulsionFalloffOffset -
+                distanceSq * params.bodyRepulsionFalloffScale,
+            0.0, 1.0);
+    return -params.bodyRepulsionStrength * falloff * selfToOther;
+}
+
+vec2 handlePoleForces(vec2 ownPole, vec2 otherPole, float strength) {
+    vec2 delta = otherPole - ownPole;
+    float distanceSq = dot(delta, delta);
+    float reach = params.poleForcesOuterRange;
+
+    if (distanceSq >= reach * reach || distanceSq <= 0.0)
+        return vec2(0.0);
+
+    float dist = sqrt(distanceSq);
+    vec2 direction = delta / dist;
+    float closeness = 1.0 - dist / reach;
+
+    if (strength >= 0.0) {
+        float innerFade = clamp(dist / params.poleForcesInnerRange, 0.0, 1.0);
+        float outerFade = closeness * closeness;
+
+        return direction * (strength * outerFade * innerFade);
+    }
+
+    return direction * strength * closeness;
+}
+
+ForceAndTorque handleInteractionWithParticle(Particle self, vec2 selfPoleOffsets[MAX_PARTICLE_POLES], Particle other, vec2 otherCenter) {
+    ForceAndTorque result = ForceAndTorque(vec2(0.0), 0.0);
+    float range = maxInteractionRange();
+
+    vec2 selfToOther = otherCenter - self.position;
+
+    if (dot(selfToOther, selfToOther) >= range * range)
+        return result;
+
+    result.force += handleBodyRepulsion(selfToOther);
+
+    vec2 otherPoleOffsets[MAX_PARTICLE_POLES];
+    generatePoleWorldOffsets(other.rotation, otherPoleOffsets);
+
+    for (uint ownPole = 0; ownPole < params.particlePoleAmount; ownPole++) {
+        vec2 ownPoleOffset = selfPoleOffsets[ownPole];
+        vec2 ownPolePosition = self.position + ownPoleOffset;
+
+        for (uint otherPole = 0; otherPole < params.particlePoleAmount;
+            otherPole++) {
+            vec2 otherPolePosition = otherCenter + otherPoleOffsets[otherPole];
+            float strength = queryPoleInteractionStrength(self.type, other.type,
+                    ownPole, otherPole);
+
+            vec2 pull =
+                handlePoleForces(ownPolePosition, otherPolePosition, strength);
+            result.force += pull;
+            result.torque += cross2D(ownPoleOffset, pull);
+        }
+    }
+    return result;
+}
+
+ForceAndTorque handleInteractionsWithinCell(GridSlotIndex ownSlot, Particle self,
+    vec2 selfPoleOffsets[MAX_PARTICLE_POLES],
+    WrappedCellCoordinate wrappedCell) {
+    ForceAndTorque total = ForceAndTorque(vec2(0.0), 0.0);
+
+    CellIndex cellIndex =
+        cellCoordinateToCellIndex(params.grid, wrappedCell.coordinate);
+    uint population = queryPopulationOfCell(cellIndex);
+
+    for (uint slotInCell = 0; slotInCell < population; slotInCell++) {
+        GridSlotIndex otherSlot =
+            gridSlotIndex(CELL_CAPACITY, cellIndex, slotInCell);
+        if (otherSlot.value == ownSlot.value)
+            continue;
+
+        Particle other = particlesInput[otherSlot.value];
+        accumulate(total, handleInteractionWithParticle(
+                self, selfPoleOffsets, other,
+                unwrapWorldPosition(wrappedCell, other.position)));
+    }
+    return total;
+}
+
+bool cellInReach(ivec2 offset, vec2 positionInCell, float range) {
+    float cellSize = params.grid.cellWorldSize;
+
+    vec2 cellMin = vec2(offset) * cellSize;
+    vec2 cellMax = cellMin + cellSize;
+
+    vec2 toNearest = clamp(positionInCell, cellMin, cellMax) - positionInCell;
+
+    return dot(toNearest, toNearest) < range * range;
+}
+
+ForceAndTorque gatherForces(GridSlotIndex ownSlot, Particle self, CellCoordinate ownCell) {
+    float cellSize = params.grid.cellWorldSize;
+
+    vec2 positionInCell = self.position - vec2(ownCell.value) * cellSize;
+    vec2 distanceToUpperEdge = vec2(cellSize) - positionInCell;
+    float range = maxInteractionRange();
+
+    ivec2 minCellOffset = ivec2(positionInCell.x < range ? -1 : 0,
+            positionInCell.y < range ? -1 : 0);
+
+    ivec2 maxCellOffset = ivec2(distanceToUpperEdge.x < range ? 1 : 0,
+            distanceToUpperEdge.y < range ? 1 : 0);
+
+    ForceAndTorque total = ForceAndTorque(vec2(0.0), 0.0);
+    vec2 selfPoleOffsets[MAX_PARTICLE_POLES];
+    generatePoleWorldOffsets(self.rotation, selfPoleOffsets);
+
+    for (int dy = minCellOffset.y; dy <= maxCellOffset.y; dy++) {
+        for (int dx = minCellOffset.x; dx <= maxCellOffset.x; dx++) {
+            ivec2 offset = ivec2(dx, dy);
+
+            if (!cellInReach(offset, positionInCell, range))
+                continue;
+
+            WrappedCellCoordinate neighbourCell = wrapCellCoordinate(
+                    params.grid, CellCoordinate(ownCell.value + offset));
+            accumulate(total, handleInteractionsWithinCell(
+                    ownSlot, self, selfPoleOffsets, neighbourCell));
+        }
+    }
+
+    return total;
+}
+
+void integrate(inout Particle self, ForceAndTorque load) {
+    self.velocity += (load.force / PARTICLE_MASS) * params.deltaTime;
+    self.position += self.velocity * params.deltaTime;
+
+    self.angularVelocity += (load.torque / MOMENT_OF_INERTIA) * params.deltaTime;
+    self.rotation =
+        wrapAngle(self.rotation + self.angularVelocity * params.deltaTime);
+}
+
+bool checkCellHasFreeSlots(CellIndex cellIndex) {
+    // ask how many particles wanna enter rn
+    uint entryRank = atomicAdd(cellMigrations[cellIndex.value], 1);
+
+    // only as many as there were free slots may enter
+    uint freeSlots = CELL_CAPACITY - queryPopulationOfCell(cellIndex);
+    return entryRank < freeSlots;
+}
+
+CellIndex migrate(inout Particle particle, CellIndex ownCellIndex,
+    CellCoordinate ownCell) {
+    vec2 wrappedPosition =
+        wrapPeriodic(particle.position, vec2(params.grid.gridWorldSize));
+    CellCoordinate cellCoordinate =
+        worldPositionToCellCoordinate(params.grid, wrappedPosition);
+    CellIndex cellIndex = cellCoordinateToCellIndex(params.grid, cellCoordinate);
+
+    if (cellIndex.value != ownCellIndex.value && !checkCellHasFreeSlots(cellIndex)) {
+        particle.position = clampToCell(particle.position, ownCell);
+        return ownCellIndex;
+    }
+
+    particle.position = wrappedPosition;
+    return cellIndex;
+}
+
+void pushParticleIntoCell(Particle particle, CellIndex cellIndex) {
+    uint claimedSlotInCell = atomicAdd(cellPopulationOutput[cellIndex.value], 1);
+
+    GridSlotIndex slot =
+        gridSlotIndex(CELL_CAPACITY, cellIndex, claimedSlotInCell);
+    particlesOutput[slot.value] = particle;
+}
+
+void main() {
+    CellIndex currentCellIndex = CellIndex(gl_WorkGroupID.x);
+    uint slotIndexInCell = gl_LocalInvocationID.x;
+
+    if (slotIndexInCell >= queryPopulationOfCell(currentCellIndex))
+        return;
+
+    GridSlotIndex ownSlot =
+        gridSlotIndex(CELL_CAPACITY, currentCellIndex, slotIndexInCell);
+
+    Particle self = particlesInput[ownSlot.value];
+    CellCoordinate ownCell =
+        cellIndexToCellCoordinate(params.grid, currentCellIndex.value);
+
+    ForceAndTorque load = gatherForces(ownSlot, self, ownCell);
+
+    integrate(self, load);
+
+    self.velocity *= DAMPING;
+    self.angularVelocity *= DAMPING;
+
+    CellIndex targetCellIndex = migrate(self, currentCellIndex, ownCell);
+    pushParticleIntoCell(self, targetCellIndex);
+}

@@ -60,8 +60,8 @@ impl ParticleRenderer {
             device_context,
             swapchain_context.format,
             pipeline_layout,
-            include_shader_file!("graphics.draw_particles.vertexMain.spv"),
-            include_shader_file!("graphics.draw_particles.fragmentMain.spv"),
+            include_shader_file!("graphics.draw_particles.vert.spv"),
+            include_shader_file!("graphics.draw_particles.frag.spv"),
         );
         Self {
             pipeline,
