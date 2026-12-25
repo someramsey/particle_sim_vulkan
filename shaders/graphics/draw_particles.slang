@@ -44,13 +44,14 @@ ConstantBuffer<float2[MAX_PARTICLE_POLES], ScalarDataLayout> poleOffsets;
 [shader("vertex")]
 Varyings vertexMain(uint vertexId: SV_VulkanVertexID, uint instanceId: SV_VulkanInstanceID)
 {
-    Varyings output = (Varyings)0;
 
     uint cellIndex = instanceId / params.cellCapacity;
     uint slotInCell = instanceId % params.cellCapacity;
 
     if (slotInCell >= min(cellPopulations[cellIndex], params.cellCapacity))
-        return output;
+        return {};
+
+    Varyings output;
 
     Particle particle = particles[instanceId];
 

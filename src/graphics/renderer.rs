@@ -13,10 +13,7 @@ use crate::{
     storage::{GRID_WIDTH, PARTICLE_BODY_RADIUS, Storage},
     time_recorder::TimeRecorder,
 };
-use ash::{
-    khr,
-    vk::{self, SpecializationInfo},
-};
+use ash::{khr, vk};
 use glam::{Vec2, Vec3};
 use vk_mem::Allocator;
 
