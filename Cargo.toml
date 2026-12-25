@@ -21,7 +21,6 @@ vk-mem = "0.5.0"
 egui_extras = { version = "0.33.3", features = ["svg"] }
 
 [build-dependencies]
-shader-slang = "0.1.0"
 build-rs = "0.3.3"
 quote = "1.0.47"
 shaderc = "0.10.1"
