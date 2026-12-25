@@ -11,7 +11,7 @@ To build the project you need the following:
 
 The shaders are compiled automatically by `build.rs` during `cargo build` with a Vulkan Target for 1.2
 
-#### Versions
+#### Tool Versions
 
 - Cargo 1.89.0
 - Vulkan SDK 1.4.363.1 (shaderc 2026.4)
@@ -26,8 +26,4 @@ The shaders are compiled automatically by `build.rs` during `cargo build` with a
 
 <sub> _Other versions might also work._ </sub>
 
-#### Recommended extensions for development
-
-- [glsl_analyzer by nolanderc](https://marketplace.visualstudio.com/items?itemName=nolanderc.glsl-analyzer)
-- [GLSL Syntax for VS Code by GeForceLegend](https://marketplace.visualstudio.com/items?itemName=GeForceLegend.vscode-glsl)
-- [Shaderc GLSL Linter by Dave Frampton](https://marketplace.visualstudio.com/items?itemName=majicDave.vscode-shaderc)
+_Recommended extension for shaders: [GLSL IntelliSense by Pablo De Groot](https://marketplace.visualstudio.com/items?itemName=pablodegroot.glsl-intellisense)_
