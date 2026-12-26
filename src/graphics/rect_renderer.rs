@@ -47,8 +47,8 @@ impl RectRenderer {
             device_context,
             swapchain_context.format,
             pipeline_layout,
-            include_shader_file!("graphics.draw_rect.vertexMain.spv"),
-            include_shader_file!("graphics.draw_rect.fragmentMain.spv"),
+            include_shader_file!("graphics.draw_rect.vert.spv"),
+            include_shader_file!("graphics.draw_rect.frag.spv"),
         );
 
         Self {

@@ -70,7 +70,7 @@ impl ForceTool {
         };
 
         let module = device_context
-            .create_shader_module(include_shader_file!("compute.force_tool.main.spv"));
+            .create_shader_module(include_shader_file!("compute.force_tool.comp.spv"));
 
         let specialization_constants = SpecializationConstants {
             cell_capacity: CELL_CAPACITY,

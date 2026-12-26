@@ -73,7 +73,7 @@ impl Physics {
         };
 
         let module =
-            device_context.create_shader_module(include_shader_file!("compute.physics.main.spv"));
+            device_context.create_shader_module(include_shader_file!("compute.physics.comp.spv"));
 
         let specialization_constants = SpecializationConstants {
             cell_capacity: CELL_CAPACITY,

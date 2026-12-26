@@ -1,0 +1,65 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_scalar_block_layout : require
+
+#include "../particle.glsl"
+#include "../grid.glsl"
+
+layout(constant_id = 0) const uint CELL_CAPACITY = 1; // set by cpu
+layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant, scalar) uniform PushConstants
+{
+    float deltaTime;
+    vec2 clickPosition;
+    float radius;
+    float force; // positive is attraction, negative is repulsion
+
+    int cellReach;
+
+    GridParams grid;
+} params;
+
+layout(set = 0, binding = 2, scalar) buffer ParticlesOutput {
+    Particle particlesOutput[];
+};
+layout(set = 0, binding = 3, scalar) readonly buffer CellPopulationOutput {
+    uint cellPopulationOutput[];
+};
+
+uint queryPopulationOfCell(CellIndex cellIndex)
+{
+    return min(cellPopulationOutput[cellIndex.value], CELL_CAPACITY);
+}
+
+void main()
+{
+    CellCoordinate clickedCell = worldPositionToCellCoordinate(params.grid, params.clickPosition);
+
+    int span = 2 * params.cellReach + 1;
+    int group = int(gl_WorkGroupID.x);
+    ivec2 offset = ivec2(group % span, group / span) - ivec2(params.cellReach);
+
+    WrappedCellCoordinate wrappedCell = wrapCellCoordinate(params.grid, CellCoordinate(clickedCell.value + offset));
+    CellIndex cellIndex = cellCoordinateToCellIndex(params.grid, wrappedCell.coordinate);
+
+    uint slotInCell = gl_LocalInvocationID.x;
+    if (slotInCell >= queryPopulationOfCell(cellIndex))
+        return;
+
+    GridSlotIndex slot = gridSlotIndex(CELL_CAPACITY, cellIndex, slotInCell);
+    Particle particle = particlesOutput[slot.value];
+
+    vec2 delta = unwrapWorldPosition(wrappedCell, particle.position) - params.clickPosition;
+    float distanceSq = dot(delta, delta);
+
+    if (distanceSq >= params.radius * params.radius || distanceSq <= 0.0)
+        return;
+
+    float dist = sqrt(distanceSq);
+    float closeness = 1.0 - dist / params.radius;
+    vec2 towardClick = -delta / dist;
+
+    particle.velocity += towardClick * (params.force * closeness * params.deltaTime);
+    particlesOutput[slot.value] = particle;
+}
