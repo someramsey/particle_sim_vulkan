@@ -5,6 +5,7 @@ use ash::vk;
 use crate::{
     buffer_manager::Buffer,
     device_context::DeviceContext,
+    device_destructible::DeviceDestructible,
     shader_file::include_shader_file,
     storage::{
         CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS,
@@ -240,8 +241,10 @@ impl Physics {
             );
         }
     }
+}
 
-    pub fn destroy(self, device: &ash::Device) {
+impl DeviceDestructible for Physics {
+    unsafe fn destroy(self, device: &ash::Device) {
         unsafe {
             device.destroy_pipeline(self.pipeline, None);
             device.destroy_pipeline_layout(self.pipeline_layout, None);

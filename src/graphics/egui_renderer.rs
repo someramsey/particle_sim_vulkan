@@ -1,6 +1,9 @@
 use std::{collections::VecDeque, sync::Arc};
 
-use crate::{device_context::DeviceContext, graphics::renderer::IN_FLIGHT_FRAME_COUNT};
+use crate::{
+    device_context::DeviceContext, device_destructible::DeviceDestructible,
+    graphics::renderer::IN_FLIGHT_FRAME_COUNT,
+};
 use ash::vk;
 
 struct EguiFrame {
@@ -111,8 +114,10 @@ impl EguiRenderer {
             unsafe { device.cmd_end_rendering(command_buffer) };
         }
     }
+}
 
-    pub fn destroy(self, device: &ash::Device) {
+impl DeviceDestructible for EguiRenderer {
+    unsafe fn destroy(self, device: &ash::Device) {
         unsafe { device.destroy_command_pool(self.egui_command_pool, None) };
     }
 }

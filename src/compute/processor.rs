@@ -6,6 +6,7 @@ use crate::{
         physics::Physics,
     },
     device_context::DeviceContext,
+    device_destructible::DeviceDestructible,
     storage::Storage,
     time_recorder::{TimeRecorder, TimeRecorderLayout, TimestampTicket},
 };
@@ -164,14 +165,15 @@ impl Processor {
 
         self.step_in_flight = true;
     }
+}
 
-    pub fn destroy(self, device: &ash::Device) {
-        self.time_recorder.destroy(device);
-
-        self.force_tool.destroy(device);
-        self.physics.destroy(device);
-
+impl DeviceDestructible for Processor {
+    unsafe fn destroy(self, device: &ash::Device) {
         unsafe {
+            self.force_tool.destroy(device);
+            self.physics.destroy(device);
+            self.time_recorder.destroy(device);
+
             device.destroy_fence(self.is_done_fence, None);
             device.destroy_command_pool(self.command_pool, None);
         }

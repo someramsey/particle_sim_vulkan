@@ -3,6 +3,7 @@ use glam::{Vec2, Vec3};
 
 use crate::{
     device_context::DeviceContext,
+    device_destructible::DeviceDestructible,
     graphics::{
         camera::{Camera, CameraProjection},
         renderer,
@@ -91,8 +92,10 @@ impl RectRenderer {
             device.cmd_draw(command_buffer, 4, 1, 0, 0);
         }
     }
+}
 
-    pub fn destroy(self, device: &ash::Device) {
+impl DeviceDestructible for RectRenderer {
+    unsafe fn destroy(self, device: &ash::Device) {
         unsafe {
             device.destroy_pipeline(self.pipeline, None);
             device.destroy_pipeline_layout(self.pipeline_layout, None);

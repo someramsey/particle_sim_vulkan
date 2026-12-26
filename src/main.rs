@@ -9,6 +9,8 @@ mod simulation;
 mod storage;
 mod time_recorder;
 
+mod device_destructible;
+
 use glam::Vec2;
 use std::rc::Rc;
 use winit::{

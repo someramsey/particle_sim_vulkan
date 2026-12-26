@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::{
     device_context::DeviceContext,
+    device_destructible::DeviceDestructible,
     graphics::{
         camera::Camera,
         egui_renderer::EguiRenderer,
@@ -462,16 +463,18 @@ impl Renderer {
             swapchain_image_slot,
         );
     }
+}
 
-    pub fn destroy(self, device: &ash::Device) {
-        self.time_recorder.destroy(device);
-        self.swapchain_context.destroy(device);
-        self.frame_slot_carousel.destroy(device);
-        self.particle_renderer.destroy(device);
-        self.rect_renderer.destroy(device);
-        self.egui_renderer.destroy(device);
-
+impl DeviceDestructible for Renderer {
+    unsafe fn destroy(self, device: &ash::Device) {
         unsafe {
+            self.time_recorder.destroy(device);
+            self.swapchain_context.destroy(device);
+            self.frame_slot_carousel.destroy(device);
+            self.particle_renderer.destroy(device);
+            self.rect_renderer.destroy(device);
+            self.egui_renderer.destroy(device);
+
             self.surface_loader.destroy_surface(self.surface, None);
         }
     }

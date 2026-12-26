@@ -4,6 +4,7 @@ use ash::vk;
 
 use crate::{
     device_context::DeviceContext,
+    device_destructible::DeviceDestructible,
     graphics::renderer::IN_FLIGHT_FRAME_COUNT,
     time_recorder::{TimeRecorderLayout, TimestampTicket},
 };
@@ -74,8 +75,10 @@ impl FrameSlotCarousel {
 
         &self.slots[slot_index]
     }
+}
 
-    pub fn destroy(self, device: &ash::Device) {
+impl DeviceDestructible for FrameSlotCarousel {
+    unsafe fn destroy(self, device: &ash::Device) {
         unsafe {
             for slot in self.slots {
                 device.destroy_fence(slot.in_flight_fence, None);

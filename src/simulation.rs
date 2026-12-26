@@ -10,6 +10,7 @@ use crate::{
         processor::{Direction, Processor},
     },
     device_context::DeviceContext,
+    device_destructible::DeviceDestructible,
     graphics::renderer::Renderer,
     storage::{GRID_WIDTH, Storage},
 };
@@ -169,17 +170,19 @@ impl Simulation {
     }
 
     pub fn destroy(mut self) {
-        let device = &self.device_context.logical_device;
-        unsafe { device.device_wait_idle().unwrap() };
+        unsafe {
+            let device = &self.device_context.logical_device;
 
-        self.processor.destroy(device);
-        self.renderer.destroy(device);
-        self.storage
-            .destroy(&self.device_context, &mut self.buffer_manager);
+            device.device_wait_idle().unwrap();
 
-        self.buffer_manager.destroy();
-        self.device_context.destroy();
+            self.processor.destroy(device);
+            self.renderer.destroy(device);
+            self.storage
+                .destroy(&self.device_context, &mut self.buffer_manager);
 
-        unsafe { self.instance.destroy_instance(None) };
+            self.buffer_manager.destroy();
+            self.device_context.destroy();
+            self.instance.destroy_instance(None)
+        };
     }
 }

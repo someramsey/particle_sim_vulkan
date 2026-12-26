@@ -1,6 +1,6 @@
 use ash::vk;
 
-use crate::device_context::DeviceContext;
+use crate::{device_context::DeviceContext, device_destructible::DeviceDestructible};
 
 const SAMPLE_WINDOW: usize = 120;
 
@@ -28,7 +28,7 @@ impl TimeRecorderLayout {
             category_count: 0,
         }
     }
-    
+
     pub fn create_timestamp_ticket(&mut self) -> TimestampTicket {
         let ticket = TimestampTicket {
             id: self.ticket_count,
@@ -238,8 +238,10 @@ impl TimeRecorder {
 
         state.logs[category.id as usize].average()
     }
+}
 
-    pub fn destroy(self, device: &ash::Device) {
+impl DeviceDestructible for TimeRecorder {
+    unsafe fn destroy(self, device: &ash::Device) {
         if let Some(state) = self.0 {
             unsafe { device.destroy_query_pool(state.query_pool, None) };
         }
