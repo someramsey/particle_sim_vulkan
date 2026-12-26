@@ -6,13 +6,13 @@ use crate::{
     graphics::{
         camera::Camera,
         egui_renderer::EguiRenderer,
-        frame_slot_carousel::{FrameSlot, FrameSlotCarousel},
+        frame_in_flight_carousel::FrameInFlightCarousel,
         particle_renderer::ParticleRenderer,
         rect_renderer::RectRenderer,
         swapchain_context::{SwapchainContext, SwapchainImageSlot},
     },
     storage::{GRID_WIDTH, PARTICLE_BODY_RADIUS, Storage},
-    time_recorder::{TimeRecorder, TimeRecorderLayout, TimingCategoryTicket},
+    time_recorder::{TimeRecorder, TimeRecorderLayout, TimestampTicket, TimingCategoryTicket},
 };
 use ash::{khr, vk};
 use glam::{Vec2, Vec3};
@@ -110,7 +110,7 @@ pub struct Renderer {
     surface: vk::SurfaceKHR,
     swapchain_context: SwapchainContext,
 
-    frame_slot_carousel: FrameSlotCarousel,
+    frame_in_flight_carousel: FrameInFlightCarousel,
     pub time_recorder: TimeRecorder,
     pub camera: Camera,
 
@@ -146,8 +146,8 @@ impl Renderer {
 
         let mut time_recorder_layout = TimeRecorderLayout::new();
 
-        let frame_slot_carousel =
-            FrameSlotCarousel::new(&device_context, &mut time_recorder_layout);
+        let frame_in_flight_carousel =
+            FrameInFlightCarousel::new(&device_context, &mut time_recorder_layout);
 
         let particle_renderer = ParticleRenderer::new(device_context, &swapchain_context, storage);
         let rect_renderer = RectRenderer::new(device_context, &swapchain_context);
@@ -160,7 +160,7 @@ impl Renderer {
             surface_loader,
             surface,
             swapchain_context,
-            frame_slot_carousel,
+            frame_in_flight_carousel,
             camera,
             time_recorder,
             particle_renderer,
@@ -268,20 +268,24 @@ impl Renderer {
     }
 
     fn render_scene(
-        &self,
+        time_recorder: &TimeRecorder,
+        scene_rendering_timing_category: TimingCategoryTicket,
+        rect_renderer: &RectRenderer,
+        particle_renderer: &ParticleRenderer,
+        camera: &Camera,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
-        frame_slot: &FrameSlot,
+        timestamp_ticket: TimestampTicket,
         swapchain_image_slot: &SwapchainImageSlot,
         render_area: vk::Rect2D,
         particle_set: vk::DescriptorSet,
         fixed_set: vk::DescriptorSet,
     ) {
-        self.time_recorder.record_begin(
+        time_recorder.record_begin(
             device,
             command_buffer,
-            frame_slot.timestamp_ticket,
-            self.scene_rendering_timing_category,
+            timestamp_ticket,
+            scene_rendering_timing_category,
         );
 
         let color_attachments = [vk::RenderingAttachmentInfo::default()
@@ -310,39 +314,33 @@ impl Renderer {
 
         let pad = Vec2::new(PARTICLE_BODY_RADIUS, PARTICLE_BODY_RADIUS);
 
-        self.rect_renderer.record(
+        rect_renderer.record(
             device,
-            &self.camera,
+            camera,
             command_buffer,
             min - pad,
             max + pad,
             Vec3::new(0.13, 0.13, 0.13),
         );
 
-        self.rect_renderer.record(
+        rect_renderer.record(
             device,
-            &self.camera,
+            camera,
             command_buffer,
             min,
             max,
             Vec3::new(0.1, 0.1, 0.1),
         );
 
-        self.particle_renderer.record(
-            device,
-            &self.camera,
-            command_buffer,
-            particle_set,
-            fixed_set,
-        );
+        particle_renderer.record(device, camera, command_buffer, particle_set, fixed_set);
 
         unsafe { device.cmd_end_rendering(command_buffer) };
 
-        self.time_recorder.record_end(
+        time_recorder.record_end(
             device,
             command_buffer,
-            frame_slot.timestamp_ticket,
-            self.scene_rendering_timing_category,
+            timestamp_ticket,
+            scene_rendering_timing_category,
         );
     }
 
@@ -376,7 +374,6 @@ impl Renderer {
         unsafe {
             let device = &device_context.logical_device;
 
-            // Reset only now, so a failed acquire earlier can't leave the fence unsignaled.
             device.reset_fences(&[in_flight_fence]).unwrap();
             device
                 .queue_submit(device_context.queue, &[submit], in_flight_fence)
@@ -395,30 +392,33 @@ impl Renderer {
         particle_set: vk::DescriptorSet,
         fixed_set: vk::DescriptorSet,
     ) {
-        let frame_slot = self.frame_slot_carousel.get_next_slot();
-
         let device = &device_context.logical_device;
-        let command_buffer = frame_slot.command_buffer;
 
-        device_context.wait_for_fence(frame_slot.in_flight_fence);
+        let frame = self.frame_in_flight_carousel.next_frame();
+
+        unsafe {
+            device
+                .wait_for_fences(&[frame.in_flight_fence], true, u64::MAX)
+                .unwrap();
+        }
 
         self.egui_renderer.sync_egui_textures(device_context.queue);
 
         let swapchain_image_slot = self
             .swapchain_context
-            .acquire_image(frame_slot.image_acquired_semaphore);
+            .acquire_image(frame.image_acquired_semaphore);
 
         let render_area = vk::Rect2D {
             offset: vk::Offset2D { x: 0, y: 0 },
             extent: self.swapchain_context.extent,
         };
 
-        device_context.begin_command_buffer_once(command_buffer);
+        device_context.begin_command_buffer_once(frame.command_buffer);
 
         self.time_recorder
-            .collect(device, command_buffer, frame_slot.timestamp_ticket);
+            .collect(device, frame.command_buffer, frame.timestamp_ticket);
 
-        Self::transition_to_attachment(device, command_buffer, swapchain_image_slot.image);
+        Self::transition_to_attachment(device, frame.command_buffer, swapchain_image_slot.image);
 
         let viewports = [vk::Viewport::default()
             .width(render_area.extent.width as f32)
@@ -426,40 +426,47 @@ impl Renderer {
             .max_depth(1.0)];
 
         unsafe {
-            device.cmd_set_viewport(command_buffer, 0, &viewports);
-            device.cmd_set_scissor(command_buffer, 0, &[render_area]);
+            device.cmd_set_viewport(frame.command_buffer, 0, &viewports);
+            device.cmd_set_scissor(frame.command_buffer, 0, &[render_area]);
         }
 
-        self.render_scene(
+        Self::render_scene(
+            &self.time_recorder,
+            self.scene_rendering_timing_category,
+            &self.rect_renderer,
+            &self.particle_renderer,
+            &self.camera,
             device,
-            command_buffer,
-            frame_slot,
-            swapchain_image_slot,
+            frame.command_buffer,
+            frame.timestamp_ticket,
+            &swapchain_image_slot,
             render_area,
             particle_set,
             fixed_set,
         );
 
-        Self::barrier_scene_to_egui(device, command_buffer, swapchain_image_slot.image);
+        Self::barrier_scene_to_egui(device, frame.command_buffer, swapchain_image_slot.image);
 
         self.egui_renderer.render(
             device,
-            command_buffer,
+            frame.command_buffer,
             swapchain_image_slot.image_view,
             render_area,
             self.swapchain_context.extent,
         );
 
-        Self::transition_to_present(device, command_buffer, swapchain_image_slot.image);
+        Self::transition_to_present(device, frame.command_buffer, swapchain_image_slot.image);
 
-        unsafe { device.end_command_buffer(command_buffer).unwrap() };
+        unsafe {
+            device.end_command_buffer(frame.command_buffer).unwrap();
+        }
 
         Self::submit_and_present(
             device_context,
             &self.swapchain_context,
-            command_buffer,
-            frame_slot.image_acquired_semaphore,
-            frame_slot.in_flight_fence,
+            frame.command_buffer,
+            frame.image_acquired_semaphore,
+            frame.in_flight_fence,
             swapchain_image_slot,
         );
     }
@@ -470,7 +477,7 @@ impl DeviceDestructible for Renderer {
         unsafe {
             self.time_recorder.destroy(device);
             self.swapchain_context.destroy(device);
-            self.frame_slot_carousel.destroy(device);
+            self.frame_in_flight_carousel.destroy(device);
             self.particle_renderer.destroy(device);
             self.rect_renderer.destroy(device);
             self.egui_renderer.destroy(device);
