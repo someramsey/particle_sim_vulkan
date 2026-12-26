@@ -7,7 +7,7 @@ use crate::{
     },
     device_context::DeviceContext,
     storage::Storage,
-    time_recorder::{TimeRecorder, TimestampTicket},
+    time_recorder::{TimeRecorder, TimeRecorderLayout, TimestampTicket},
 };
 
 #[derive(Copy, Clone)]
@@ -37,7 +37,7 @@ pub struct Processor {
 
     pub direction: Direction,
 
-    physics: Physics,
+    pub physics: Physics,
     force_tool: ForceTool,
 }
 
@@ -60,11 +60,13 @@ impl Processor {
                 .unwrap()
         };
 
-        let mut time_recorder = TimeRecorder::new(device_context, 1);
-        let timestamp_ticket = time_recorder.create_timestamp_ticket();
+        let mut time_recorder_layout = TimeRecorderLayout::new();
+        let timestamp_ticket = time_recorder_layout.create_timestamp_ticket();
 
-        let physics = Physics::new(device_context, storage);
+        let physics = Physics::new(device_context, &mut time_recorder_layout, storage);
         let force_tool = ForceTool::new(device_context, storage);
+
+        let time_recorder = TimeRecorder::new(time_recorder_layout, device_context);
 
         Processor {
             command_pool,
@@ -112,9 +114,6 @@ impl Processor {
                 self.time_recorder
                     .collect(device, self.command_buffer, self.timestamp_ticket);
 
-                self.time_recorder
-                    .record_begin(device, self.command_buffer, self.timestamp_ticket);
-
                 let (source_group, target_group) = match self.direction {
                     Direction::Forward => (&storage.group_a, &storage.group_b),
                     Direction::Backward => (&storage.group_b, &storage.group_a),
@@ -123,14 +122,13 @@ impl Processor {
                 self.physics.record(
                     device_context,
                     self.command_buffer,
+                    &mut self.time_recorder,
+                    self.timestamp_ticket,
                     storage.fixed_set,
                     source_group.descriptor_set,
                     &target_group.cell_populations_buffer,
                     storage,
                 );
-
-                self.time_recorder
-                    .record_end(device, self.command_buffer, self.timestamp_ticket);
 
                 device_context.memory_barrier(
                     self.command_buffer,

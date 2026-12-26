@@ -12,6 +12,7 @@ use crate::{
         PARTICLE_BODY_REPULSION_STRENGTH, PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE,
         PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Storage,
     },
+    time_recorder::{TimeRecorder, TimeRecorderLayout, TimestampTicket, TimingCategoryTicket},
 };
 
 #[repr(C)]
@@ -49,10 +50,15 @@ const SPECIALIZATION_MAP: [vk::SpecializationMapEntry; 1] = [vk::SpecializationM
 pub struct Physics {
     pub pipeline: vk::Pipeline,
     pub pipeline_layout: vk::PipelineLayout,
+    pub timing_category: TimingCategoryTicket,
 }
 
 impl Physics {
-    pub fn new(device_context: &DeviceContext, storage: &Storage) -> Self {
+    pub fn new(
+        device_context: &DeviceContext,
+        time_recorder_layout: &mut TimeRecorderLayout,
+        storage: &Storage,
+    ) -> Self {
         let device = &device_context.logical_device;
 
         let set_layouts = [storage.fixed_layout, storage.ping_pong_layout];
@@ -103,9 +109,12 @@ impl Physics {
             device.destroy_shader_module(module, None);
         }
 
+        let timing_category = time_recorder_layout.create_timing_category_ticket();
+
         Self {
             pipeline,
             pipeline_layout,
+            timing_category,
         }
     }
 
@@ -113,6 +122,8 @@ impl Physics {
         &self,
         device_context: &DeviceContext,
         command_buffer: vk::CommandBuffer,
+        time_recorder: &mut TimeRecorder,
+        timestamp_ticket: TimestampTicket,
         fixed_set: vk::DescriptorSet,
         ping_pong_set: vk::DescriptorSet,
         target_cell_populations_buffer: &Buffer,
@@ -149,6 +160,13 @@ impl Physics {
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
 
         unsafe {
+            time_recorder.record_begin(
+                device,
+                command_buffer,
+                timestamp_ticket,
+                self.timing_category,
+            );
+
             device_context.memory_barrier(
                 command_buffer,
                 (
@@ -213,6 +231,13 @@ impl Physics {
             );
 
             device.cmd_dispatch(command_buffer, GRID_CELLS * GRID_CELLS, 1, 1);
+
+            time_recorder.record_end(
+                device,
+                command_buffer,
+                timestamp_ticket,
+                self.timing_category,
+            );
         }
     }
 

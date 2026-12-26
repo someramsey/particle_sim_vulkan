@@ -15,7 +15,7 @@ pub struct Gui {
     window: Rc<Window>,
     context: egui::Context,
     egui_state: egui_winit::State,
-    
+
     pub tool_selection: ToolSelection,
     pub tool_strength: f32,
     pub tool_size: f32,
@@ -82,8 +82,15 @@ impl Gui {
 
     fn debug_window(&mut self, ctx: &egui::Context, simulation: &mut Simulation) {
         egui::Window::new("Debug").show(ctx, |ui| {
-            let physics_ms = simulation.processor.time_recorder.average();
-            let render_ms = simulation.renderer.time_recorder.average();
+            let physics_ms = simulation
+                .processor
+                .time_recorder
+                .average(simulation.processor.physics.timing_category);
+
+            let render_ms = simulation
+                .renderer
+                .time_recorder
+                .average(simulation.renderer.scene_rendering_timing_category);
 
             let format_time = |label: &str, ms: Option<f64>| {
                 ms.map_or_else(
@@ -96,7 +103,10 @@ impl Gui {
             ui.label(format_time("Render time", render_ms));
 
             ui.add(egui::Slider::new(&mut self.tool_strength, 0.0..=50.0));
-            ui.add(egui::Slider::new(&mut self.tool_size, 0.0..=(GRID_WIDTH / 2.0)));
+            ui.add(egui::Slider::new(
+                &mut self.tool_size,
+                0.0..=(GRID_WIDTH / 2.0),
+            ));
         });
     }
 

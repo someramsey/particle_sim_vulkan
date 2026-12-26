@@ -11,7 +11,7 @@ use crate::{
         swapchain_context::{SwapchainContext, SwapchainImageSlot},
     },
     storage::{GRID_WIDTH, PARTICLE_BODY_RADIUS, Storage},
-    time_recorder::TimeRecorder,
+    time_recorder::{TimeRecorder, TimeRecorderLayout, TimingCategoryTicket},
 };
 use ash::{khr, vk};
 use glam::{Vec2, Vec3};
@@ -116,6 +116,8 @@ pub struct Renderer {
     particle_renderer: ParticleRenderer,
     rect_renderer: RectRenderer,
 
+    pub scene_rendering_timing_category: TimingCategoryTicket,
+
     pub egui_renderer: EguiRenderer,
 }
 
@@ -139,15 +141,19 @@ impl Renderer {
             window_height,
         );
 
-        let mut time_recorder = TimeRecorder::new(device_context, IN_FLIGHT_FRAME_COUNT as u32);
-        let frame_slot_carousel = FrameSlotCarousel::new(&device_context, &mut time_recorder);
+        let camera = Camera::new(swapchain_context.extent);
 
-        let egui_renderer = EguiRenderer::new(device_context, allocator, swapchain_context.format);
+        let mut time_recorder_layout = TimeRecorderLayout::new();
+
+        let frame_slot_carousel =
+            FrameSlotCarousel::new(&device_context, &mut time_recorder_layout);
 
         let particle_renderer = ParticleRenderer::new(device_context, &swapchain_context, storage);
         let rect_renderer = RectRenderer::new(device_context, &swapchain_context);
+        let egui_renderer = EguiRenderer::new(device_context, allocator, swapchain_context.format);
 
-        let camera = Camera::new(swapchain_context.extent);
+        let scene_rendering_timing_category = time_recorder_layout.create_timing_category_ticket();
+        let time_recorder = TimeRecorder::new(time_recorder_layout, device_context);
 
         Renderer {
             surface_loader,
@@ -159,9 +165,9 @@ impl Renderer {
             particle_renderer,
             rect_renderer,
             egui_renderer,
+            scene_rendering_timing_category,
         }
     }
-
 
     //TODO: move to device context
     fn image_barrier(
@@ -270,8 +276,12 @@ impl Renderer {
         particle_set: vk::DescriptorSet,
         fixed_set: vk::DescriptorSet,
     ) {
-        self.time_recorder
-            .record_begin(device, command_buffer, frame_slot.timestamp_ticket);
+        self.time_recorder.record_begin(
+            device,
+            command_buffer,
+            frame_slot.timestamp_ticket,
+            self.scene_rendering_timing_category,
+        );
 
         let color_attachments = [vk::RenderingAttachmentInfo::default()
             .image_view(swapchain_image_slot.image_view)
@@ -327,8 +337,12 @@ impl Renderer {
 
         unsafe { device.cmd_end_rendering(command_buffer) };
 
-        self.time_recorder
-            .record_end(device, command_buffer, frame_slot.timestamp_ticket);
+        self.time_recorder.record_end(
+            device,
+            command_buffer,
+            frame_slot.timestamp_ticket,
+            self.scene_rendering_timing_category,
+        );
     }
 
     fn submit_and_present(

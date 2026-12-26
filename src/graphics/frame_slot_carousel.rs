@@ -5,7 +5,7 @@ use ash::vk;
 use crate::{
     device_context::DeviceContext,
     graphics::renderer::IN_FLIGHT_FRAME_COUNT,
-    time_recorder::{TimeRecorder, TimestampTicket},
+    time_recorder::{TimeRecorderLayout, TimestampTicket},
 };
 
 pub struct FrameSlot {
@@ -22,7 +22,10 @@ pub struct FrameSlotCarousel {
 }
 
 impl FrameSlotCarousel {
-    pub fn new(device_context: &DeviceContext, time_recorder: &mut TimeRecorder) -> Self {
+    pub fn new(
+        device_context: &DeviceContext,
+        time_recorder_layout: &mut TimeRecorderLayout,
+    ) -> Self {
         let command_pool =
             device_context.create_command_pool(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
 
@@ -51,7 +54,7 @@ impl FrameSlotCarousel {
                     command_buffer,
                     in_flight_fence,
                     image_acquired_semaphore,
-                    timestamp_ticket: time_recorder.create_timestamp_ticket(),
+                    timestamp_ticket: time_recorder_layout.create_timestamp_ticket(),
                 }
             })
             .collect();
