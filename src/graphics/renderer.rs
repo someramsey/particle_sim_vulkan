@@ -189,40 +189,15 @@ impl Renderer {
         }
     }
 
-    //TODO: move to device context
-    fn image_barrier(
-        device: &ash::Device,
-        command_buffer: vk::CommandBuffer,
-        image: vk::Image,
-        layouts: (vk::ImageLayout, vk::ImageLayout),
-        src: (vk::PipelineStageFlags2, vk::AccessFlags2),
-        dst: (vk::PipelineStageFlags2, vk::AccessFlags2),
-    ) {
-        let barriers = [vk::ImageMemoryBarrier2::default()
-            .src_stage_mask(src.0)
-            .src_access_mask(src.1)
-            .dst_stage_mask(dst.0)
-            .dst_access_mask(dst.1)
-            .old_layout(layouts.0)
-            .new_layout(layouts.1)
-            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .image(image)
-            .subresource_range(COLOR_RANGE)];
-        let dependency = vk::DependencyInfo::default().image_memory_barriers(&barriers);
-
-        unsafe { device.cmd_pipeline_barrier2(command_buffer, &dependency) };
-    }
-
     fn transition_to_attachment(
-        device: &ash::Device,
+        device_context: &DeviceContext,
         command_buffer: vk::CommandBuffer,
         image: vk::Image,
     ) {
-        Self::image_barrier(
-            device,
+        device_context.image_barrier(
             command_buffer,
             image,
+            COLOR_RANGE,
             (
                 vk::ImageLayout::UNDEFINED,
                 vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
@@ -239,14 +214,14 @@ impl Renderer {
     }
 
     fn barrier_scene_to_egui(
-        device: &ash::Device,
+        device_context: &DeviceContext,
         command_buffer: vk::CommandBuffer,
         image: vk::Image,
     ) {
-        Self::image_barrier(
-            device,
+        device_context.image_barrier(
             command_buffer,
             image,
+            COLOR_RANGE,
             (
                 vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
                 vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
@@ -263,14 +238,14 @@ impl Renderer {
     }
 
     fn transition_to_present(
-        device: &ash::Device,
+        device_context: &DeviceContext,
         command_buffer: vk::CommandBuffer,
         image: vk::Image,
     ) {
-        Self::image_barrier(
-            device,
+        device_context.image_barrier(
             command_buffer,
             image,
+            COLOR_RANGE,
             (
                 vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
                 vk::ImageLayout::PRESENT_SRC_KHR,
@@ -448,7 +423,11 @@ impl Renderer {
             .time_recorder
             .average(self.scene_rendering_timing_category);
 
-        Self::transition_to_attachment(device, frame.command_buffer, swapchain_image_slot.image);
+        Self::transition_to_attachment(
+            device_context,
+            frame.command_buffer,
+            swapchain_image_slot.image,
+        );
 
         let render_area = vk::Rect2D {
             offset: vk::Offset2D { x: 0, y: 0 },
@@ -480,7 +459,11 @@ impl Renderer {
             fixed_set,
         );
 
-        Self::barrier_scene_to_egui(device, frame.command_buffer, swapchain_image_slot.image);
+        Self::barrier_scene_to_egui(
+            device_context,
+            frame.command_buffer,
+            swapchain_image_slot.image,
+        );
 
         self.egui_renderer.render(
             device,
@@ -490,7 +473,11 @@ impl Renderer {
             self.swapchain_context.extent,
         );
 
-        Self::transition_to_present(device, frame.command_buffer, swapchain_image_slot.image);
+        Self::transition_to_present(
+            device_context,
+            frame.command_buffer,
+            swapchain_image_slot.image,
+        );
 
         unsafe {
             device.end_command_buffer(frame.command_buffer).unwrap();

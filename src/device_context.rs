@@ -320,8 +320,37 @@ impl DeviceContext {
 
         unsafe {
             self.logical_device
-                .cmd_pipeline_barrier2(command_buffer, &dependency)
-        };
+                .cmd_pipeline_barrier2(command_buffer, &dependency);
+        }
+    }
+
+    pub fn image_barrier(
+        &self,
+        command_buffer: vk::CommandBuffer,
+        image: vk::Image,
+        subresource_range: vk::ImageSubresourceRange,
+        layouts: (vk::ImageLayout, vk::ImageLayout),
+        src: (vk::PipelineStageFlags2, vk::AccessFlags2),
+        dst: (vk::PipelineStageFlags2, vk::AccessFlags2),
+    ) {
+        let barriers = [vk::ImageMemoryBarrier2::default()
+            .src_stage_mask(src.0)
+            .src_access_mask(src.1)
+            .dst_stage_mask(dst.0)
+            .dst_access_mask(dst.1)
+            .old_layout(layouts.0)
+            .new_layout(layouts.1)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .image(image)
+            .subresource_range(subresource_range)];
+
+        let dependency = vk::DependencyInfo::default().image_memory_barriers(&barriers);
+
+        unsafe {
+            self.logical_device
+                .cmd_pipeline_barrier2(command_buffer, &dependency);
+        }
     }
 
     pub fn allocate_command_buffers(
