@@ -1,9 +1,8 @@
 use glam::Vec2;
 use std::rc::Rc;
 use winit::{
-    event::{ElementState, KeyEvent, MouseScrollDelta, WindowEvent},
+    event::{MouseScrollDelta, WindowEvent},
     event_loop::ActiveEventLoop,
-    keyboard::{KeyCode, PhysicalKey},
     raw_window_handle::{HasDisplayHandle, HasWindowHandle},
     window::Window,
 };

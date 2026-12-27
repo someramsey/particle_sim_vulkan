@@ -265,14 +265,6 @@ impl DeviceContext {
         }
     }
 
-    pub fn wait_for_fence(&self, fence: vk::Fence) {
-        unsafe {
-            self.logical_device
-                .wait_for_fences(&[fence], true, u64::MAX)
-                .unwrap()
-        };
-    }
-
     pub fn begin_command_buffer_once(&self, command_buffer: vk::CommandBuffer) {
         unsafe {
             self.logical_device

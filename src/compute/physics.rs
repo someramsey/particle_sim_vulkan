@@ -3,7 +3,6 @@ use std::mem::offset_of;
 use ash::vk;
 
 use crate::{
-    buffer_manager::Buffer,
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     shader_file::include_shader_file,
