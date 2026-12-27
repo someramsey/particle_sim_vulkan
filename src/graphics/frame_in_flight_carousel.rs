@@ -25,13 +25,30 @@ impl FrameInFlightCarousel {
         device_context: &DeviceContext,
         time_recorder_layout: &mut TimeRecorderLayout,
     ) -> Self {
-        let command_pool =
-            device_context.create_command_pool(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
+        let command_pool = unsafe {
+            let info = vk::CommandPoolCreateInfo::default()
+                .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER)
+                .queue_family_index(device_context.queue_family_index);
 
-        let command_buffers: [vk::CommandBuffer; IN_FLIGHT_FRAME_COUNT] = device_context
-            .allocate_command_buffers(command_pool, IN_FLIGHT_FRAME_COUNT as u32)
-            .try_into()
-            .unwrap();
+            device_context
+                .logical_device
+                .create_command_pool(&info, None)
+                .unwrap()
+        };
+
+        let command_buffers: [vk::CommandBuffer; IN_FLIGHT_FRAME_COUNT] = unsafe {
+            let info = vk::CommandBufferAllocateInfo::default()
+                .level(vk::CommandBufferLevel::PRIMARY)
+                .command_pool(command_pool)
+                .command_buffer_count(IN_FLIGHT_FRAME_COUNT as u32);
+
+            device_context
+                .logical_device
+                .allocate_command_buffers(&info)
+                .unwrap()
+        }
+        .try_into()
+        .unwrap();
 
         let frame_slots = command_buffers.map(|command_buffer| {
             let in_flight_fence = unsafe {

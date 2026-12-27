@@ -4,10 +4,7 @@ use ash::vk;
 use glam::Vec2;
 
 use crate::{
-    device_context::DeviceContext,
-    device_destructible::DeviceDestructible,
-    shader_file::include_shader_file,
-    storage::{CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, SIM_DELTATIME, Storage},
+    device_context::DeviceContext, device_destructible::DeviceDestructible, shader_file::include_shader_file, storage::{CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, SIM_DELTATIME, Storage}, vulkan_context::VulkanContext,
 };
 
 #[repr(C)]
@@ -64,8 +61,11 @@ impl ForceTool {
                 .unwrap()
         };
 
-        let module = device_context
-            .create_shader_module(include_shader_file!("compute.force_tool.comp.spv"));
+        let module = VulkanContext::create_shader_module(
+            device,
+            include_shader_file!("compute.force_tool.comp.spv"),
+        )
+        .unwrap();
 
         let specialization_constants = SpecializationConstants {
             cell_capacity: CELL_CAPACITY,

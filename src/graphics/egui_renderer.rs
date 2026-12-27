@@ -13,7 +13,7 @@ struct EguiFrame {
 
 pub struct EguiRenderer {
     egui_renderer: egui_ash_renderer::Renderer,
-    egui_command_pool: vk::CommandPool,
+    command_pool: vk::CommandPool,
 
     textures_to_upload: VecDeque<Vec<(egui::TextureId, egui::epaint::ImageDelta)>>,
     textures_to_free: VecDeque<Vec<egui::TextureId>>,
@@ -43,12 +43,20 @@ impl EguiRenderer {
         )
         .expect("Failed to create Egui Renderer");
 
-        let egui_command_pool =
-            device_context.create_command_pool(vk::CommandPoolCreateFlags::TRANSIENT);
+        let command_pool = unsafe {
+            let info = vk::CommandPoolCreateInfo::default()
+                .flags(vk::CommandPoolCreateFlags::TRANSIENT)
+                .queue_family_index(device_context.queue_family_index);
+
+            device_context
+                .logical_device
+                .create_command_pool(&info, None)
+                .unwrap()
+        };
 
         Self {
             egui_renderer,
-            egui_command_pool,
+            command_pool,
             textures_to_upload: VecDeque::new(),
             textures_to_free: VecDeque::new(),
             held_frees: Vec::new(),
@@ -73,7 +81,7 @@ impl EguiRenderer {
     pub fn sync_egui_textures(&mut self, queue: vk::Queue) {
         while let Some(set) = self.textures_to_upload.pop_front() {
             self.egui_renderer
-                .set_textures(queue, self.egui_command_pool, &set)
+                .set_textures(queue, self.command_pool, &set)
                 .expect("Failed to set egui textures");
         }
 
@@ -126,6 +134,6 @@ impl EguiRenderer {
 
 impl DeviceDestructible for EguiRenderer {
     unsafe fn destroy(self, device: &ash::Device) {
-        unsafe { device.destroy_command_pool(self.egui_command_pool, None) };
+        unsafe { device.destroy_command_pool(self.command_pool, None) };
     }
 }

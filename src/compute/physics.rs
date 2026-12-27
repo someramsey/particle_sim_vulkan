@@ -13,6 +13,7 @@ use crate::{
         PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Storage,
     },
     time_recorder::{TimeRecorder, TimeRecorderLayout, TimestampTicket, TimingCategoryTicket},
+    vulkan_context::VulkanContext,
 };
 
 #[repr(C)]
@@ -78,8 +79,11 @@ impl Physics {
                 .unwrap()
         };
 
-        let module =
-            device_context.create_shader_module(include_shader_file!("compute.physics.comp.spv"));
+        let module = VulkanContext::create_shader_module(
+            device,
+            include_shader_file!("compute.physics.comp.spv"),
+        )
+        .unwrap();
 
         let specialization_constants = SpecializationConstants {
             cell_capacity: CELL_CAPACITY,

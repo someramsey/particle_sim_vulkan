@@ -7,6 +7,7 @@ use crate::{
     device_destructible::DeviceDestructible,
     storage::{GRID_WIDTH, Storage},
     time_recorder::{TimeRecorder, TimeRecorderLayout, TimestampTicket},
+    vulkan_context::VulkanContext,
 };
 
 #[derive(Copy, Clone)]
@@ -42,12 +43,30 @@ pub struct Processor {
 
 impl Processor {
     pub fn new(device_context: &DeviceContext, storage: &Storage) -> Self {
-        let command_pool =
-            device_context.create_command_pool(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
-        let [command_buffer] = device_context
-            .allocate_command_buffers(command_pool, 1)
-            .try_into()
-            .unwrap();
+        let command_pool = unsafe {
+            let info = vk::CommandPoolCreateInfo::default()
+                .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER)
+                .queue_family_index(device_context.queue_family_index);
+
+            device_context
+                .logical_device
+                .create_command_pool(&info, None)
+                .unwrap()
+        };
+
+        let [command_buffer] = unsafe {
+            let info = vk::CommandBufferAllocateInfo::default()
+                .level(vk::CommandBufferLevel::PRIMARY)
+                .command_pool(command_pool)
+                .command_buffer_count(1 as u32);
+
+            device_context
+                .logical_device
+                .allocate_command_buffers(&info)
+                .unwrap()
+        }
+        .try_into()
+        .unwrap();
 
         let is_done_fence = unsafe {
             device_context
@@ -112,7 +131,7 @@ impl Processor {
             {
                 self.time_recorder
                     .collect(device, self.command_buffer, self.timestamp_ticket);
-                
+
                 app_state.physics_ms = self.time_recorder.average(self.physics.timing_category);
 
                 let (source_group, target_group) = match self.direction {
@@ -120,7 +139,8 @@ impl Processor {
                     Direction::Backward => (&storage.group_b, &storage.group_a),
                 };
 
-                device_context.memory_barrier(
+                VulkanContext::record_memory_barrier(
+                    device,
                     self.command_buffer,
                     (
                         vk::PipelineStageFlags2::COMPUTE_SHADER
@@ -136,7 +156,8 @@ impl Processor {
 
                 self.prefill(storage, device, target_group);
 
-                device_context.memory_barrier(
+                VulkanContext::record_memory_barrier(
+                    device,
                     self.command_buffer,
                     (
                         vk::PipelineStageFlags2::TRANSFER | vk::PipelineStageFlags2::COMPUTE_SHADER,
@@ -159,7 +180,8 @@ impl Processor {
                 );
 
                 if app_state.using_tool {
-                    device_context.memory_barrier(
+                    VulkanContext::record_memory_barrier(
+                        device,
                         self.command_buffer,
                         (
                             vk::PipelineStageFlags2::COMPUTE_SHADER,

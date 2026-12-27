@@ -139,12 +139,32 @@ fn populate(
         bytemuck::cast_slice(&pole_offsets),
     );
 
+    let command_pool = unsafe {
+        let info = vk::CommandPoolCreateInfo::default()
+            .flags(vk::CommandPoolCreateFlags::TRANSIENT)
+            .queue_family_index(device_context.queue_family_index);
+
+        device_context
+            .logical_device
+            .create_command_pool(&info, None)
+            .unwrap()
+    };
+
+    let [command_buffer] = unsafe {
+        let info = vk::CommandBufferAllocateInfo::default()
+            .level(vk::CommandBufferLevel::PRIMARY)
+            .command_pool(command_pool)
+            .command_buffer_count(1);
+
+        device_context
+            .logical_device
+            .allocate_command_buffers(&info)
+            .unwrap()
+    }
+    .try_into()
+    .unwrap();
+
     unsafe {
-        let command_pool =
-            device_context.create_command_pool(vk::CommandPoolCreateFlags::TRANSIENT);
-
-        let command_buffer = device_context.allocate_command_buffers(command_pool, 1)[0];
-
         device_context
             .logical_device
             .begin_command_buffer(
@@ -203,12 +223,12 @@ fn populate(
         device_context
             .logical_device
             .destroy_command_pool(command_pool, None);
-    }
 
-    buffer_manager.destroy_buffer(particles_staging_buffer);
-    buffer_manager.destroy_buffer(population_staging_buffer);
-    buffer_manager.destroy_buffer(force_matrix_staging_buffer);
-    buffer_manager.destroy_buffer(pole_offsets_staging_buffer);
+        buffer_manager.destroy_buffer(particles_staging_buffer);
+        buffer_manager.destroy_buffer(population_staging_buffer);
+        buffer_manager.destroy_buffer(force_matrix_staging_buffer);
+        buffer_manager.destroy_buffer(pole_offsets_staging_buffer);
+    }
 }
 
 pub struct PingPongGroup {
@@ -218,9 +238,11 @@ pub struct PingPongGroup {
 }
 
 impl PingPongGroup {
-    fn destroy(self, buffer_manager: &mut BufferManager) {
-        buffer_manager.destroy_buffer(self.particles_buffer);
-        buffer_manager.destroy_buffer(self.cell_populations_buffer);
+    unsafe fn destroy(self, buffer_manager: &mut BufferManager) {
+        unsafe {
+            buffer_manager.destroy_buffer(self.particles_buffer);
+            buffer_manager.destroy_buffer(self.cell_populations_buffer);
+        }
     }
 }
 
@@ -266,13 +288,18 @@ impl Storage {
 
         let descriptor_pool = Self::create_descriptor_pool(device_context, 3, 10, 1);
 
-        let [group_a_set, group_b_set, fixed_set] = device_context
-            .allocate_descriptor_sets(
-                descriptor_pool,
-                &[ping_pong_layout, ping_pong_layout, fixed_layout],
-            )
-            .try_into()
-            .unwrap();
+        let [group_a_set, group_b_set, fixed_set] = unsafe {
+            device_context
+                .logical_device
+                .allocate_descriptor_sets(
+                    &vk::DescriptorSetAllocateInfo::default()
+                        .descriptor_pool(descriptor_pool)
+                        .set_layouts(&[ping_pong_layout, ping_pong_layout, fixed_layout]),
+                )
+                .unwrap()
+        }
+        .try_into()
+        .unwrap();
 
         let (group_a, group_b) = Self::create_ping_pong_groups(
             device_context,
@@ -486,13 +513,14 @@ impl Storage {
     }
 
     pub fn destroy(self, device_context: &DeviceContext, buffer_manager: &mut BufferManager) {
-        self.group_a.destroy(buffer_manager);
-        self.group_b.destroy(buffer_manager);
-        buffer_manager.destroy_buffer(self.migrations);
-        buffer_manager.destroy_buffer(self.force_matrix);
-        buffer_manager.destroy_buffer(self.poles_offsets);
-
         unsafe {
+            self.group_a.destroy(buffer_manager);
+            self.group_b.destroy(buffer_manager);
+
+            buffer_manager.destroy_buffer(self.migrations);
+            buffer_manager.destroy_buffer(self.force_matrix);
+            buffer_manager.destroy_buffer(self.poles_offsets);
+
             device_context
                 .logical_device
                 .destroy_descriptor_set_layout(self.ping_pong_layout, None);

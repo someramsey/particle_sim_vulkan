@@ -3,7 +3,9 @@
 use ash::vk;
 use glam::Vec2;
 
-use crate::{device_context::DeviceContext, shader_file::include_shader_file};
+use crate::{
+    device_context::DeviceContext, shader_file::include_shader_file, vulkan_context::VulkanContext,
+};
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -88,8 +90,17 @@ impl Resources {
                 .unwrap()
         };
 
-        let vert_module = device_context.create_shader_module(include_shader_file!("debug.debug.vert.spv"));
-        let frag_module = device_context.create_shader_module(include_shader_file!("debug.debug.frag.spv"));
+        let vert_module = VulkanContext::create_shader_module(
+            device,
+            include_shader_file!("debug.debug.vert.spv"),
+        )
+        .unwrap();
+
+        let frag_module = VulkanContext::create_shader_module(
+            device,
+            include_shader_file!("debug.debug.frag.spv"),
+        )
+        .unwrap();
 
         let stages = [
             vk::PipelineShaderStageCreateInfo::default()

@@ -14,6 +14,7 @@ use crate::{
     },
     storage::{GRID_WIDTH, PARTICLE_BODY_RADIUS, Storage},
     time_recorder::{TimeRecorder, TimeRecorderLayout, TimestampTicket, TimingCategoryTicket},
+    vulkan_context::VulkanContext,
 };
 use ash::{khr, vk};
 use glam::{Vec2, Vec3};
@@ -53,8 +54,12 @@ pub fn create_scene_pipeline(
     vertex_shader_bytes: &[u8],
     fragment_shader_bytes: &[u8],
 ) -> vk::Pipeline {
-    let vert_module = device_context.create_shader_module(vertex_shader_bytes);
-    let frag_module = device_context.create_shader_module(fragment_shader_bytes);
+    let vert_module =
+        VulkanContext::create_shader_module(&device_context.logical_device, vertex_shader_bytes)
+            .unwrap();
+    let frag_module =
+        VulkanContext::create_shader_module(&device_context.logical_device, fragment_shader_bytes)
+            .unwrap();
 
     let stages = [
         vk::PipelineShaderStageCreateInfo::default()
@@ -108,7 +113,9 @@ pub fn create_scene_pipeline(
         .dynamic_state(&dynamic)
         .push_next(&mut rendering_info);
 
-    let pipeline = device_context.create_graphics_pipeline(create_info);
+    let pipeline =
+        VulkanContext::create_graphics_pipeline(&device_context.logical_device, create_info)
+            .unwrap();
 
     unsafe {
         device_context
@@ -194,7 +201,8 @@ impl Renderer {
         command_buffer: vk::CommandBuffer,
         image: vk::Image,
     ) {
-        device_context.image_barrier(
+        VulkanContext::record_image_barrier(
+            &device_context.logical_device,
             command_buffer,
             image,
             COLOR_RANGE,
@@ -218,7 +226,8 @@ impl Renderer {
         command_buffer: vk::CommandBuffer,
         image: vk::Image,
     ) {
-        device_context.image_barrier(
+        VulkanContext::record_image_barrier(
+            &device_context.logical_device,
             command_buffer,
             image,
             COLOR_RANGE,
@@ -242,7 +251,8 @@ impl Renderer {
         command_buffer: vk::CommandBuffer,
         image: vk::Image,
     ) {
-        device_context.image_barrier(
+        VulkanContext::record_image_barrier(
+            &device_context.logical_device,
             command_buffer,
             image,
             COLOR_RANGE,
@@ -414,7 +424,15 @@ impl Renderer {
             .swapchain_context
             .acquire_image(frame.image_acquired_semaphore);
 
-        device_context.begin_command_buffer_once(frame.command_buffer);
+        unsafe {
+            device
+                .begin_command_buffer(
+                    frame.command_buffer,
+                    &vk::CommandBufferBeginInfo::default()
+                        .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+                )
+                .unwrap();
+        }
 
         self.time_recorder
             .collect(device, frame.command_buffer, frame.timestamp_ticket);

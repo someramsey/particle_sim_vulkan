@@ -17,6 +17,7 @@ pub struct BufferRecipe {
 
 pub struct BufferManager(Arc<Allocator>);
 
+
 impl BufferManager {
     pub fn new(allocator: Arc<Allocator>) -> Self {
         BufferManager(allocator)
@@ -51,7 +52,7 @@ impl BufferManager {
         }
     }
 
-    pub fn destroy_buffer(&mut self, mut buffer: Buffer) {
+    pub unsafe fn destroy_buffer(&mut self, mut buffer: Buffer) {
         let Self(allocator) = self;
 
         unsafe { allocator.destroy_buffer(buffer.handle, &mut buffer.allocation) };
