@@ -97,8 +97,8 @@ impl Gui {
     fn build(&mut self, ctx: &egui::Context, app_state: &mut AppState) {
         self.top_bar(ctx);
         self.debug_window(ctx, app_state);
+        self.tools(ctx, app_state);
         self.time_controls_tray(ctx, app_state);
-        self.tools_tray(ctx, app_state);
     }
 
     fn debug_window(&mut self, ctx: &egui::Context, app_state: &mut AppState) {
@@ -116,12 +116,6 @@ impl Gui {
 
                 ui.label(format_time("Physics time", app_state.physics_ms));
                 ui.label(format_time("Render time", app_state.render_ms));
-
-                ui.add(egui::Slider::new(&mut app_state.tool_strength, 0.0..=50.0));
-                ui.add(egui::Slider::new(
-                    &mut app_state.tool_size,
-                    0.0..=(GRID_WIDTH / 2.0),
-                ));
             });
     }
 
@@ -165,6 +159,33 @@ impl Gui {
                             app_state.do_step = true;
                         }
                     });
+                });
+            });
+    }
+
+    fn tools(&mut self, ctx: &egui::Context, app_state: &mut AppState) {
+        self.tool_options_tray(ctx, app_state);
+        self.tools_tray(ctx, app_state);
+    }
+
+    fn tool_options_tray(&mut self, ctx: &egui::Context, app_state: &mut AppState) {
+        if !matches!(
+            app_state.tool_selection,
+            ToolSelection::Attract | ToolSelection::Repel
+        ) {
+            return;
+        }
+
+        egui::Area::new(egui::Id::new("tool_options"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, [-65.0, -10.0])
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new("Tool Options").size(16.0));
+
+                    ui.add_space(5.0);
+
+                    scroll_slider(ui, "Strength", &mut app_state.tool_strength, 50.0);
+                    scroll_slider(ui, "Size", &mut app_state.tool_size, GRID_WIDTH / 2.0);
                 });
             });
     }
@@ -258,4 +279,28 @@ impl Gui {
 
 fn shortcut_hint(ctx: &egui::Context, name: &str, shortcut: &KeyboardShortcut) -> String {
     return format!("{name} ({})", ctx.format_shortcut(shortcut));
+}
+
+fn scroll_slider(ui: &mut egui::Ui, label: &str, value: &mut f32, max: f32) {
+    ui.label(label);
+
+    let slider = ui.add(egui::Slider::new(value, 0.0..=max));
+
+    if slider.hovered() {
+        let notches: f32 = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|event| match event {
+                    egui::Event::MouseWheel { delta, .. } if delta.y != 0.0 => {
+                        Some(delta.y.signum())
+                    }
+                    _ => None,
+                })
+                .sum()
+        });
+
+        if notches != 0.0 {
+            *value = (value.round() + notches).clamp(0.0, max);
+        }
+    }
 }
