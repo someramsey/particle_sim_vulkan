@@ -28,7 +28,10 @@ use crate::{
     simulation::Simulation,
 };
 
-struct State {
+const WINDOW_WIDTH: u32 = 1280;
+const WINDOW_HEIGHT: u32 = 720;
+
+struct App {
     simulation: Simulation,
     gui: Gui,
     window: Rc<Window>,
@@ -38,40 +41,8 @@ struct State {
     using_tool: bool,
 }
 
-struct App {
-    state: Option<State>,
-}
-
-const WINDOW_WIDTH: u32 = 1280;
-const WINDOW_HEIGHT: u32 = 720;
-
-impl State {
-    pub fn destroy(self) {
-        self.simulation.destroy();
-    }
-}
-
 impl App {
-    pub fn destroy(self) {
-        if let Some(state) = self.state {
-            state.destroy();
-        }
-    }
-}
-impl ApplicationHandler for App {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let attrs = Window::default_attributes()
-            .with_title("particles")
-            .with_inner_size(PhysicalSize::new(WINDOW_WIDTH, WINDOW_HEIGHT))
-            .with_resizable(false)
-            .with_enabled_buttons(WindowButtons::CLOSE);
-
-        let window = Rc::new(
-            event_loop
-                .create_window(attrs)
-                .expect("Failed to create window"),
-        );
-
+    pub fn new(event_loop: &ActiveEventLoop, window: Window) -> Self {
         let simulation = Simulation::new(
             event_loop.display_handle().unwrap().as_raw(),
             window.window_handle().unwrap().as_raw(),
@@ -79,54 +50,21 @@ impl ApplicationHandler for App {
             WINDOW_HEIGHT,
         );
 
+        let window = Rc::new(window);
         let gui = Gui::new(window.clone());
 
-        self.state = Some(State {
+        Self {
             simulation,
             gui,
             window,
             mouse_position: Vec2::default(),
             panning: false,
             using_tool: false,
-        });
-    }
-
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
-        let Some(app_state) = &mut self.state else {
-            return;
-        };
-
-        app_state.gui.run(&mut app_state.simulation);
-
-        if app_state.using_tool {
-            match app_state.gui.tool_selection {
-                ToolSelection::Attract => {
-                    app_state.simulation.use_force(
-                        app_state.mouse_position,
-                        app_state.gui.tool_size,
-                        app_state.gui.tool_strength,
-                    );
-                }
-                ToolSelection::Repel => {
-                    app_state.simulation.use_force(
-                        app_state.mouse_position,
-                        app_state.gui.tool_size,
-                        -app_state.gui.tool_strength,
-                    );
-                }
-                ToolSelection::None => {}
-            }
         }
-
-        app_state.simulation.run();
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        let Some(app_state) = &mut self.state else {
-            return;
-        };
-
-        let egui_response = app_state.gui.handle_event(&event);
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
+        let egui_response = self.gui.handle_event(&event);
         let egui_consumed = egui_response.consumed;
 
         match event {
@@ -134,30 +72,31 @@ impl ApplicationHandler for App {
 
             WindowEvent::MouseWheel { delta, .. } => {
                 if !egui_consumed {
-                    let scroll = match delta {
-                        MouseScrollDelta::LineDelta(_, y) => y * 0.1,
+                    const ZOOM_PER_NOTCH: f32 = 1.1;
+                    const PIXELS_PER_NOTCH: f32 = 50.0;
+
+                    let notches = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => y,
                         MouseScrollDelta::PixelDelta(pos) => {
-                            (pos.y / app_state.window.scale_factor()) as f32 * 0.002
+                            (pos.y / self.window.scale_factor()) as f32 / PIXELS_PER_NOTCH
                         }
                     };
 
-                    app_state
-                        .simulation
-                        .zoom(app_state.mouse_position, scroll.exp());
+                    let factor = ZOOM_PER_NOTCH.powf(notches);
+
+                    self.simulation.zoom(self.mouse_position, factor);
                 }
             }
 
             WindowEvent::CursorMoved { position, .. } => {
-                let old_mouse_position = app_state.mouse_position;
+                let old_mouse_position = self.mouse_position;
                 let new_mouse_position = Vec2::new(position.x as f32, position.y as f32);
 
-                if app_state.panning {
-                    app_state
-                        .simulation
-                        .pan(old_mouse_position, new_mouse_position);
+                if self.panning {
+                    self.simulation.pan(old_mouse_position, new_mouse_position);
                 }
 
-                app_state.mouse_position = new_mouse_position;
+                self.mouse_position = new_mouse_position;
             }
 
             WindowEvent::MouseInput {
@@ -165,8 +104,8 @@ impl ApplicationHandler for App {
                 button: winit::event::MouseButton::Right,
                 ..
             } => match element_state {
-                winit::event::ElementState::Pressed => app_state.panning = !egui_consumed,
-                winit::event::ElementState::Released => app_state.panning = false,
+                winit::event::ElementState::Pressed => self.panning = !egui_consumed,
+                winit::event::ElementState::Released => self.panning = false,
             },
 
             WindowEvent::MouseInput {
@@ -174,8 +113,8 @@ impl ApplicationHandler for App {
                 button: winit::event::MouseButton::Left,
                 ..
             } => match element_state {
-                winit::event::ElementState::Pressed => app_state.using_tool = !egui_consumed,
-                winit::event::ElementState::Released => app_state.using_tool = false,
+                winit::event::ElementState::Pressed => self.using_tool = !egui_consumed,
+                winit::event::ElementState::Released => self.using_tool = false,
             },
 
             WindowEvent::KeyboardInput {
@@ -187,20 +126,91 @@ impl ApplicationHandler for App {
                     },
                 ..
             } => {
-                app_state.simulation.running = !app_state.simulation.running;
+                self.simulation.running = !self.simulation.running;
             }
 
             _ => {}
         }
     }
+
+    fn update(&mut self) {
+        self.gui.run(&mut self.simulation);
+
+        if self.using_tool {
+            match self.gui.tool_selection {
+                ToolSelection::Attract => {
+                    self.simulation.use_force(
+                        self.mouse_position,
+                        self.gui.tool_size,
+                        self.gui.tool_strength,
+                    );
+                }
+                ToolSelection::Repel => {
+                    self.simulation.use_force(
+                        self.mouse_position,
+                        self.gui.tool_size,
+                        -self.gui.tool_strength,
+                    );
+                }
+                ToolSelection::None => {}
+            }
+        }
+
+        self.simulation.run();
+    }
+
+    pub fn destroy(self) {
+        self.simulation.destroy();
+    }
+}
+
+enum Runner {
+    Uninitialized,
+    Running(App),
+}
+
+impl ApplicationHandler for Runner {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if let Self::Uninitialized = self {
+            let attrs = Window::default_attributes()
+                .with_title("particles")
+                .with_inner_size(PhysicalSize::new(WINDOW_WIDTH, WINDOW_HEIGHT))
+                .with_resizable(false)
+                .with_enabled_buttons(WindowButtons::CLOSE);
+
+            let window = event_loop
+                .create_window(attrs)
+                .expect("Failed to create window");
+
+            let app = App::new(event_loop, window);
+
+            *self = Self::Running(app);
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if let Self::Running(app) = self {
+            app.window_event(event_loop, event);
+        }
+    }
+
+    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+        if let Self::Running(app) = self {
+            app.update();
+        }
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Self::Running(app) = std::mem::replace(self, Self::Uninitialized) {
+            app.destroy();
+        }
+    }
 }
 
 fn main() {
-    let mut app = App { state: None };
+    let mut runner = Runner::Uninitialized;
 
     let event_loop = EventLoop::new().unwrap();
     event_loop.set_control_flow(ControlFlow::Poll);
-    event_loop.run_app(&mut app).unwrap();
-
-    app.destroy();
+    event_loop.run_app(&mut runner).unwrap();
 }
