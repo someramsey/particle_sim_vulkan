@@ -3,6 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use egui::{Button, Key, KeyboardShortcut, Modifiers};
 use egui_winit::EventResponse;
 use winit::{event::WindowEvent, window::Window};
 
@@ -12,6 +13,11 @@ use crate::{
     storage::GRID_WIDTH,
 };
 
+const PLAY_PAUSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::Space);
+const STEP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::B);
+const LOAD: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
+const EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+
 pub struct Gui {
     window: Rc<Window>,
     context: egui::Context,
@@ -19,6 +25,8 @@ pub struct Gui {
 
     dirty: bool,
     repaint_at: Option<Instant>,
+
+    show_debug: bool,
 }
 
 impl Gui {
@@ -43,6 +51,7 @@ impl Gui {
             state,
             dirty: true,
             repaint_at: None,
+            show_debug: false,
         }
     }
 
@@ -86,31 +95,34 @@ impl Gui {
     }
 
     fn build(&mut self, ctx: &egui::Context, app_state: &mut AppState) {
+        self.top_bar(ctx);
         self.debug_window(ctx, app_state);
         self.time_controls_tray(ctx, app_state);
         self.tools_tray(ctx, app_state);
     }
 
     fn debug_window(&mut self, ctx: &egui::Context, app_state: &mut AppState) {
-        egui::Window::new("Debug").show(ctx, |ui| {
-            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        egui::Window::new("Debug")
+            .open(&mut self.show_debug)
+            .show(ctx, |ui| {
+                ui.ctx().request_repaint_after(Duration::from_millis(250));
 
-            let format_time = |label: &str, ms: Option<f64>| {
-                ms.map_or_else(
-                    || format!("{label}: Unavailable"),
-                    |ms| format!("{label}: {ms:.4}ms"),
-                )
-            };
+                let format_time = |label: &str, ms: Option<f64>| {
+                    ms.map_or_else(
+                        || format!("{label}: Unavailable"),
+                        |ms| format!("{label}: {ms:.4}ms"),
+                    )
+                };
 
-            ui.label(format_time("Physics time", app_state.physics_ms));
-            ui.label(format_time("Render time", app_state.render_ms));
+                ui.label(format_time("Physics time", app_state.physics_ms));
+                ui.label(format_time("Render time", app_state.render_ms));
 
-            ui.add(egui::Slider::new(&mut app_state.tool_strength, 0.0..=50.0));
-            ui.add(egui::Slider::new(
-                &mut app_state.tool_size,
-                0.0..=(GRID_WIDTH / 2.0),
-            ));
-        });
+                ui.add(egui::Slider::new(&mut app_state.tool_strength, 0.0..=50.0));
+                ui.add(egui::Slider::new(
+                    &mut app_state.tool_size,
+                    0.0..=(GRID_WIDTH / 2.0),
+                ));
+            });
     }
 
     fn time_controls_tray(&self, ctx: &egui::Context, app_state: &mut AppState) {
@@ -121,24 +133,35 @@ impl Gui {
                     ui.horizontal(|ui| {
                         let running = app_state.running;
 
-                        let icon = |s: &str| egui::RichText::new(s).size(24.0);
+                        let mut button =
+                            |enabled: bool,
+                             text: &str,
+                             action_hint: &str,
+                             shortcut: KeyboardShortcut| {
+                                let hint = shortcut_hint(ui.ctx(), action_hint, &shortcut);
+                                let label = egui::RichText::new(text).size(24.0);
 
-                        if ui
-                            .add_enabled(!running, egui::Button::new(icon("⏵")))
-                            .clicked()
-                        {
+                                let clicked = ui
+                                    .add_enabled(enabled, Button::new(label))
+                                    .on_hover_text(hint)
+                                    .clicked();
+
+                                let pressed = enabled
+                                    && !ui.ctx().wants_keyboard_input()
+                                    && ui.input_mut(|i| i.consume_shortcut(&shortcut));
+
+                                clicked || pressed
+                            };
+
+                        if button(!running, "⏵", "Resume", PLAY_PAUSE) {
                             app_state.running = true;
                         }
-                        if ui
-                            .add_enabled(running, egui::Button::new(icon("⏸")))
-                            .clicked()
-                        {
+
+                        if button(running, "⏸", "Pause", PLAY_PAUSE) {
                             app_state.running = false;
                         }
-                        if ui
-                            .add_enabled(!running, egui::Button::new(icon("⏭")))
-                            .clicked()
-                        {
+
+                        if button(!running, "⏭", "Step", STEP) {
                             app_state.do_step = true;
                         }
                     });
@@ -154,49 +177,85 @@ impl Gui {
                     ui.vertical(|ui| {
                         ui.spacing_mut().button_padding = egui::vec2(4.0, 4.0);
 
-                        if ui
-                            .add(
-                                egui::Button::image(
-                                    egui::Image::new(egui::include_image!("../assets/hand.svg"))
-                                        .fit_to_exact_size(egui::vec2(24.0, 24.0)),
-                                )
-                                .selected(matches!(app_state.tool_selection, ToolSelection::None)),
-                            )
-                            .clicked()
-                        {
-                            app_state.tool_selection = ToolSelection::None;
-                        }
+                        let mut tool_button =
+                            |image: egui::ImageSource<'static>,
+                             tool: ToolSelection,
+                             name: &str,
+                             shortcut: KeyboardShortcut| {
+                                let hint = shortcut_hint(ui.ctx(), name, &shortcut);
 
-                        if ui
-                            .add(
-                                egui::Button::image(
-                                    egui::Image::new(egui::include_image!("../assets/attract.svg"))
+                                let button = Button::image(
+                                    egui::Image::new(image)
                                         .fit_to_exact_size(egui::vec2(24.0, 24.0)),
                                 )
-                                .selected(matches!(
-                                    app_state.tool_selection,
-                                    ToolSelection::Attract
-                                )),
-                            )
-                            .clicked()
-                        {
-                            app_state.tool_selection = ToolSelection::Attract;
-                        }
+                                .selected(app_state.tool_selection == tool);
 
-                        if ui
-                            .add(
-                                egui::Button::image(
-                                    egui::Image::new(egui::include_image!("../assets/repell.svg"))
-                                        .fit_to_exact_size(egui::vec2(24.0, 24.0)),
-                                )
-                                .selected(matches!(app_state.tool_selection, ToolSelection::Repel)),
-                            )
-                            .clicked()
-                        {
-                            app_state.tool_selection = ToolSelection::Repel;
-                        }
+                                let clicked = ui.add(button).on_hover_text(hint).clicked();
+                                let pressed = !ui.ctx().wants_keyboard_input()
+                                    && ui.input_mut(|i| i.consume_shortcut(&shortcut));
+
+                                if clicked || pressed {
+                                    app_state.tool_selection = tool;
+                                    ui.ctx().request_repaint();
+                                }
+                            };
+
+                        tool_button(
+                            egui::include_image!("../assets/hand.svg"),
+                            ToolSelection::None,
+                            "Hand",
+                            KeyboardShortcut::new(Modifiers::NONE, Key::Num1),
+                        );
+                        tool_button(
+                            egui::include_image!("../assets/attract.svg"),
+                            ToolSelection::Attract,
+                            "Attract",
+                            KeyboardShortcut::new(Modifiers::NONE, Key::Num2),
+                        );
+                        tool_button(
+                            egui::include_image!("../assets/repell.svg"),
+                            ToolSelection::Repel,
+                            "Repel",
+                            KeyboardShortcut::new(Modifiers::NONE, Key::Num3),
+                        );
                     });
                 });
             });
     }
+
+    fn top_bar(&mut self, ctx: &egui::Context) {
+        let mut load = ctx.input_mut(|i| i.consume_shortcut(&LOAD));
+        let mut export = ctx.input_mut(|i| i.consume_shortcut(&EXPORT));
+
+        egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
+                ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
+                ui.spacing_mut().item_spacing.x = 4.0;
+
+                ui.menu_button("World", |ui| {
+                    ui.set_min_width(160.0);
+                    ui.spacing_mut().button_padding = egui::vec2(5.0, 4.0);
+
+                    let mut item = |text: &str, shortcut: &KeyboardShortcut| {
+                        let hint = ui.ctx().format_shortcut(shortcut);
+                        ui.add(Button::new(text).shortcut_text(hint)).clicked()
+                    };
+
+                    load |= item("Load", &LOAD);
+                    export |= item("Export", &EXPORT);
+
+                    if ui.button("Generate").clicked() {}
+                });
+
+                if ui.button("Settings").clicked() {}
+                ui.toggle_value(&mut self.show_debug, "Debug");
+            });
+        });
+
+        // TODO: implement load and export
+    }
+}
+
+fn shortcut_hint(ctx: &egui::Context, name: &str, shortcut: &KeyboardShortcut) -> String {
+    return format!("{name} ({})", ctx.format_shortcut(shortcut));
 }

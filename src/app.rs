@@ -10,6 +10,7 @@ use winit::{
 
 use crate::{compute::processor::Direction, gui::Gui, simulation::Simulation};
 
+#[derive(Clone, Copy, PartialEq)]
 pub enum ToolSelection {
     None,
     Repel,
@@ -131,24 +132,6 @@ impl App {
                 winit::event::ElementState::Pressed => self.state.using_tool = !egui_consumed,
                 winit::event::ElementState::Released => self.state.using_tool = false,
             },
-
-            WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        state: ElementState::Pressed,
-                        physical_key: PhysicalKey::Code(keycode),
-                        ..
-                    },
-                ..
-            } => match keycode {
-                KeyCode::Space => self.state.running = !self.state.running,
-                KeyCode::KeyB => self.state.do_step = true,
-                KeyCode::Digit1 => self.state.tool_selection = ToolSelection::None,
-                KeyCode::Digit2 => self.state.tool_selection = ToolSelection::Attract,
-                KeyCode::Digit3 => self.state.tool_selection = ToolSelection::Repel,
-                _ => {}
-            },
-
             _ => {}
         }
     }
