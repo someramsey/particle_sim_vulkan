@@ -7,7 +7,7 @@ use winit::{
     window::Window,
 };
 
-use crate::{compute::processor::Direction, gui::Gui, simulation::Simulation};
+use crate::{camera::Camera, compute::processor::Direction, gui::Gui, simulation::Simulation};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum ToolSelection {
@@ -17,6 +17,7 @@ pub enum ToolSelection {
 }
 
 pub struct AppState {
+    pub camera: Camera,
     pub running: bool,
     pub panning: bool,
     pub using_tool: bool,
@@ -46,6 +47,7 @@ impl AppState {
             render_ms: None,
             do_step: false,
             tool_position: Vec2::ZERO,
+            camera: Camera::new(),
         }
     }
 }
@@ -99,7 +101,7 @@ impl App {
 
                     let factor = ZOOM_PER_NOTCH.powf(notches);
 
-                    self.simulation.zoom(self.state.mouse_position, factor);
+                    self.zoom(self.state.mouse_position, factor);
                 }
             }
 
@@ -108,7 +110,7 @@ impl App {
                 let new_mouse_position = Vec2::new(position.x as f32, position.y as f32);
 
                 if self.state.panning {
-                    self.simulation.pan(old_mouse_position, new_mouse_position);
+                    self.pan(old_mouse_position, new_mouse_position);
                 }
 
                 self.state.mouse_position = new_mouse_position;
@@ -135,6 +137,35 @@ impl App {
         }
     }
 
+    fn zoom(&mut self, mouse_position: Vec2, delta: f32) {
+        let before = self
+            .simulation
+            .renderer
+            .screen_to_world(mouse_position, &self.state.camera);
+
+        self.state.camera.zoom_by(delta);
+
+        let after = self
+            .simulation
+            .renderer
+            .screen_to_world(mouse_position, &self.state.camera);
+
+        self.state.camera.pan(before - after);
+    }
+
+    fn pan(&mut self, old_mouse_position: Vec2, new_mouse_position: Vec2) {
+        let before = self
+            .simulation
+            .renderer
+            .screen_to_world(old_mouse_position, &self.state.camera);
+        let after = self
+            .simulation
+            .renderer
+            .screen_to_world(new_mouse_position, &self.state.camera);
+
+        self.state.camera.pan(before - after);
+    }
+
     pub fn update(&mut self) {
         self.gui.run(&mut self.state, &mut self.simulation.renderer);
 
@@ -143,8 +174,7 @@ impl App {
                 self.state.tool_position = self
                     .simulation
                     .renderer
-                    .camera
-                    .screen_to_world(self.state.mouse_position);
+                    .screen_to_world(self.state.mouse_position, &self.state.camera);
             }
 
             self.simulation.processor.step(
@@ -173,37 +203,3 @@ impl App {
         self.simulation.destroy();
     }
 }
-
-// let force: Option<Force> = if self.state.using_tool {
-//     let radius = self.state.tool_size;
-
-//     let position = self
-//         .simulation
-//         .renderer
-//         .camera
-//         .screen_to_world(self.state.mouse_position);
-
-//     if position.x > 0.0
-//         || position.y > 0.0
-//         || position.x < GRID_WIDTH
-//         || position.y < GRID_WIDTH
-//     {
-//         match self.state.tool_selection {
-//             ToolSelection::Attract => Some(Force {
-//                 position,
-//                 radius,
-//                 strength: self.state.tool_strength,
-//             }),
-//             ToolSelection::Repel => Some(Force {
-//                 position,
-//                 radius,
-//                 strength: -self.state.tool_strength,
-//             }),
-//             ToolSelection::None => None,
-//         }
-//     } else {
-//         None
-//     }
-// } else {
-//     None
-// };

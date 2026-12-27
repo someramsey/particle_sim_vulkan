@@ -5,8 +5,7 @@ use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     graphics::{
-        camera::{Camera, CameraProjection},
-        renderer,
+        renderer::{self, CameraProjection},
         swapchain_context::SwapchainContext,
     },
     shader_file::include_shader_file,
@@ -61,14 +60,14 @@ impl RectRenderer {
     pub fn record(
         &self,
         device: &ash::Device,
-        camera: &Camera,
+        camera_projection: CameraProjection,
         command_buffer: vk::CommandBuffer,
         min_corner: Vec2,
         max_corner: Vec2,
         color: Vec3,
     ) {
         let push_constants = PushConstants {
-            camera_projection: camera.projection(),
+            camera_projection,
             min_corner,
             max_corner,
             color,

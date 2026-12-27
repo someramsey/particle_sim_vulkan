@@ -4,8 +4,7 @@ use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     graphics::{
-        camera::{Camera, CameraProjection},
-        renderer,
+        renderer::{self, CameraProjection},
         swapchain_context::SwapchainContext,
     },
     shader_file::include_shader_file,
@@ -73,7 +72,7 @@ impl ParticleRenderer {
     pub fn record(
         &self,
         device: &ash::Device,
-        camera: &Camera,
+        camera_projection: CameraProjection,
         command_buffer: vk::CommandBuffer,
         particle_set: vk::DescriptorSet,
         fixed_set: vk::DescriptorSet,
@@ -83,7 +82,7 @@ impl ParticleRenderer {
                 cell_capacity: CELL_CAPACITY,
                 particle_radius: PARTICLE_BODY_RADIUS,
 
-                camera_projection: camera.projection(),
+                camera_projection,
 
                 particle_type_amount: PARTICLE_TYPE_AMOUNT,
                 particle_pole_amount: PARTICLE_POLES_AMOUNT,

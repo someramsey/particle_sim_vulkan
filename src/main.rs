@@ -1,6 +1,7 @@
 mod buffer_manager;
 
 mod app;
+mod camera;
 mod compute;
 mod device_context;
 mod device_destructible;

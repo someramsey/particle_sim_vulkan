@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use crate::{
     app::AppState,
+    camera::Camera,
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     graphics::{
-        camera::Camera,
         egui_renderer::EguiRenderer,
         frame_in_flight_carousel::FrameInFlightCarousel,
         particle_renderer::ParticleRenderer,
@@ -29,6 +29,22 @@ pub const COLOR_RANGE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
     base_array_layer: 0,
     layer_count: 1,
 };
+
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct CameraProjection {
+    pub position: Vec2,
+    pub world_to_clip_scale: Vec2,
+}
+
+impl CameraProjection {
+    pub fn new(position: Vec2, world_to_clip_scale: Vec2) -> Self {
+        Self {
+            position,
+            world_to_clip_scale,
+        }
+    }
+}
 
 pub fn create_scene_pipeline(
     device_context: &DeviceContext,
@@ -110,17 +126,16 @@ pub struct Renderer {
     surface_loader: khr::surface::Instance,
     surface: vk::SurfaceKHR,
     swapchain_context: SwapchainContext,
-
     frame_in_flight_carousel: FrameInFlightCarousel,
-    pub time_recorder: TimeRecorder,
-    pub camera: Camera,
 
     particle_renderer: ParticleRenderer,
     rect_renderer: RectRenderer,
-
-    pub scene_rendering_timing_category: TimingCategoryTicket,
-
     pub egui_renderer: EguiRenderer,
+
+    pub time_recorder: TimeRecorder,
+    scene_rendering_timing_category: TimingCategoryTicket,
+
+    viewport_size: Vec2,
 }
 
 impl Renderer {
@@ -143,8 +158,6 @@ impl Renderer {
             window_height,
         );
 
-        let camera = Camera::new(swapchain_context.extent);
-
         let mut time_recorder_layout = TimeRecorderLayout::new();
 
         let frame_in_flight_carousel =
@@ -157,17 +170,22 @@ impl Renderer {
         let scene_rendering_timing_category = time_recorder_layout.create_timing_category_ticket();
         let time_recorder = TimeRecorder::new(time_recorder_layout, device_context);
 
+        let viewport_size = Vec2::new(
+            swapchain_context.extent.width as f32,
+            swapchain_context.extent.height as f32,
+        );
+
         Renderer {
             surface_loader,
             surface,
             swapchain_context,
             frame_in_flight_carousel,
-            camera,
             time_recorder,
             particle_renderer,
             rect_renderer,
             egui_renderer,
             scene_rendering_timing_category,
+            viewport_size,
         }
     }
 
@@ -273,7 +291,7 @@ impl Renderer {
         scene_rendering_timing_category: TimingCategoryTicket,
         rect_renderer: &RectRenderer,
         particle_renderer: &ParticleRenderer,
-        camera: &Camera,
+        camera_projection: CameraProjection,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
         timestamp_ticket: TimestampTicket,
@@ -317,7 +335,7 @@ impl Renderer {
 
         rect_renderer.record(
             device,
-            camera,
+            camera_projection,
             command_buffer,
             min - pad,
             max + pad,
@@ -326,14 +344,20 @@ impl Renderer {
 
         rect_renderer.record(
             device,
-            camera,
+            camera_projection,
             command_buffer,
             min,
             max,
             Vec3::new(0.1, 0.1, 0.1),
         );
 
-        particle_renderer.record(device, camera, command_buffer, particle_set, fixed_set);
+        particle_renderer.record(
+            device,
+            camera_projection,
+            command_buffer,
+            particle_set,
+            fixed_set,
+        );
 
         unsafe { device.cmd_end_rendering(command_buffer) };
 
@@ -396,6 +420,11 @@ impl Renderer {
     ) {
         let device = &device_context.logical_device;
 
+        let camera_projection = CameraProjection::new(
+            app_state.camera.position,
+            self.world_to_clip_scale(&app_state.camera),
+        );
+
         let frame = self.frame_in_flight_carousel.next_frame();
 
         unsafe {
@@ -410,11 +439,6 @@ impl Renderer {
             .swapchain_context
             .acquire_image(frame.image_acquired_semaphore);
 
-        let render_area = vk::Rect2D {
-            offset: vk::Offset2D { x: 0, y: 0 },
-            extent: self.swapchain_context.extent,
-        };
-
         device_context.begin_command_buffer_once(frame.command_buffer);
 
         self.time_recorder
@@ -425,6 +449,11 @@ impl Renderer {
             .average(self.scene_rendering_timing_category);
 
         Self::transition_to_attachment(device, frame.command_buffer, swapchain_image_slot.image);
+
+        let render_area = vk::Rect2D {
+            offset: vk::Offset2D { x: 0, y: 0 },
+            extent: self.swapchain_context.extent,
+        };
 
         let viewports = [vk::Viewport::default()
             .width(render_area.extent.width as f32)
@@ -441,7 +470,7 @@ impl Renderer {
             self.scene_rendering_timing_category,
             &self.rect_renderer,
             &self.particle_renderer,
-            &self.camera,
+            camera_projection,
             device,
             frame.command_buffer,
             frame.timestamp_ticket,
@@ -475,6 +504,26 @@ impl Renderer {
             frame.in_flight_fence,
             swapchain_image_slot,
         );
+    }
+
+    pub fn aspect_ratio(&self) -> f32 {
+        self.viewport_size.x / self.viewport_size.y
+    }
+
+    pub fn world_to_clip_scale(&self, camera: &Camera) -> Vec2 {
+        Vec2::new(camera.zoom / self.aspect_ratio(), camera.zoom)
+    }
+
+    pub fn screen_to_ndc(&self, screen_position: Vec2) -> Vec2 {
+        screen_position / self.viewport_size * 2.0 - 1.0
+    }
+
+    pub fn ndc_to_world(&self, ndc_position: Vec2, camera: &Camera) -> Vec2 {
+        camera.position + ndc_position / self.world_to_clip_scale(camera)
+    }
+
+    pub fn screen_to_world(&self, screen_position: Vec2, camera: &Camera) -> Vec2 {
+        self.ndc_to_world(self.screen_to_ndc(screen_position), camera)
     }
 }
 
