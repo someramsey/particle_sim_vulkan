@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::{
+    app::AppState,
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     graphics::{
@@ -391,6 +392,7 @@ impl Renderer {
         device_context: &DeviceContext,
         particle_set: vk::DescriptorSet,
         fixed_set: vk::DescriptorSet,
+        app_state: &mut AppState,
     ) {
         let device = &device_context.logical_device;
 
@@ -417,6 +419,10 @@ impl Renderer {
 
         self.time_recorder
             .collect(device, frame.command_buffer, frame.timestamp_ticket);
+
+        app_state.render_ms = self
+            .time_recorder
+            .average(self.scene_rendering_timing_category);
 
         Self::transition_to_attachment(device, frame.command_buffer, swapchain_image_slot.image);
 

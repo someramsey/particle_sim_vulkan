@@ -127,8 +127,6 @@ impl Physics {
         timestamp_ticket: TimestampTicket,
         fixed_set: vk::DescriptorSet,
         ping_pong_set: vk::DescriptorSet,
-        target_cell_populations_buffer: &Buffer,
-        storage: &Storage,
     ) {
         let device = &device_context.logical_device;
 
@@ -166,46 +164,6 @@ impl Physics {
                 command_buffer,
                 timestamp_ticket,
                 self.timing_category,
-            );
-
-            device_context.memory_barrier(
-                command_buffer,
-                (
-                    vk::PipelineStageFlags2::COMPUTE_SHADER
-                        | vk::PipelineStageFlags2::VERTEX_SHADER,
-                    vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE,
-                ),
-                (
-                    vk::PipelineStageFlags2::TRANSFER,
-                    vk::AccessFlags2::TRANSFER_WRITE,
-                ),
-            );
-
-            device.cmd_fill_buffer(
-                command_buffer,
-                target_cell_populations_buffer.handle,
-                0,
-                vk::WHOLE_SIZE,
-                0,
-            );
-            device.cmd_fill_buffer(
-                command_buffer,
-                storage.migrations.handle,
-                0,
-                vk::WHOLE_SIZE,
-                0,
-            );
-
-            device_context.memory_barrier(
-                command_buffer,
-                (
-                    vk::PipelineStageFlags2::TRANSFER | vk::PipelineStageFlags2::COMPUTE_SHADER,
-                    vk::AccessFlags2::TRANSFER_WRITE | vk::AccessFlags2::SHADER_STORAGE_WRITE,
-                ),
-                (
-                    vk::PipelineStageFlags2::COMPUTE_SHADER,
-                    vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE,
-                ),
             );
 
             device.cmd_bind_pipeline(

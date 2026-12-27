@@ -4,26 +4,17 @@ use std::{os::raw::c_char, sync::Arc};
 use winit::raw_window_handle;
 
 use crate::{
-    buffer_manager::BufferManager,
-    compute::{
-        force_tool::Force,
-        processor::{Direction, Processor},
-    },
-    device_context::DeviceContext,
-    device_destructible::DeviceDestructible,
-    graphics::renderer::Renderer,
-    storage::{GRID_WIDTH, Storage},
+    buffer_manager::BufferManager, compute::processor::Processor, device_context::DeviceContext,
+    device_destructible::DeviceDestructible, graphics::renderer::Renderer, storage::Storage,
 };
 
 pub struct Simulation {
-    pub running: bool,
-    pub force: Option<Force>,
-
     pub renderer: Renderer,
     pub processor: Processor,
-    storage: Storage,
+
+    pub storage: Storage,
     buffer_manager: BufferManager,
-    device_context: DeviceContext,
+    pub device_context: DeviceContext,
     instance: ash::Instance,
     _entry: ash::Entry,
 }
@@ -84,8 +75,6 @@ impl Simulation {
                 renderer,
                 processor,
                 _entry: entry,
-                running: false,
-                force: None,
             }
         }
     }
@@ -115,25 +104,6 @@ impl Simulation {
         }
     }
 
-    pub fn run(&mut self) {
-        if self.running {
-            self.step();
-        }
-
-        let particles_set = match self.processor.direction {
-            Direction::Forward => self.storage.group_a.descriptor_set,
-            Direction::Backward => self.storage.group_b.descriptor_set,
-        };
-
-        self.renderer
-            .step(&self.device_context, particles_set, self.storage.fixed_set);
-    }
-
-    pub fn step(&mut self) {
-        self.processor
-            .step(&self.device_context, &self.storage, self.force.take());
-    }
-
     pub fn zoom(&mut self, mouse_position: Vec2, delta: f32) {
         let before = self.renderer.camera.screen_to_world(mouse_position);
 
@@ -149,24 +119,6 @@ impl Simulation {
         let after = self.renderer.camera.screen_to_world(new_mouse_position);
 
         self.renderer.camera.pan(before - after);
-    }
-
-    pub fn use_force(&mut self, mouse_position: Vec2, radius: f32, strength: f32) {
-        let position = self.renderer.camera.screen_to_world(mouse_position);
-
-        if position.x < 0.0
-            || position.y < 0.0
-            || position.x > GRID_WIDTH
-            || position.y > GRID_WIDTH
-        {
-            return;
-        }
-
-        self.force.replace(Force {
-            position,
-            radius,
-            strength,
-        });
     }
 
     pub fn destroy(mut self) {

@@ -10,12 +10,6 @@ use crate::{
     storage::{CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, SIM_DELTATIME, Storage},
 };
 
-pub struct Force {
-    pub position: Vec2,
-    pub strength: f32,
-    pub radius: f32,
-}
-
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct PushConstants {
@@ -112,16 +106,18 @@ impl ForceTool {
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
         ping_pong_set: vk::DescriptorSet,
-        force: Force,
+        position: Vec2,
+        force: f32,
+        radius: f32,
     ) {
-        let cell_reach = (force.radius / CELL_WIDTH).ceil() as i32;
+        let cell_reach = (radius / CELL_WIDTH).ceil() as i32;
 
         let push_constants = PushConstants {
             deltatime: SIM_DELTATIME,
 
-            click_position: force.position,
-            radius: force.radius,
-            force: force.strength,
+            click_position: position,
+            radius,
+            force,
 
             cell_width: CELL_WIDTH,
             grid_width: GRID_WIDTH,

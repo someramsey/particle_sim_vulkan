@@ -326,7 +326,10 @@ impl DeviceContext {
             .dst_access_mask(dst.1)];
         let dependency = vk::DependencyInfo::default().memory_barriers(&barriers);
 
-        unsafe { self.logical_device.cmd_pipeline_barrier2(command_buffer, &dependency) };
+        unsafe {
+            self.logical_device
+                .cmd_pipeline_barrier2(command_buffer, &dependency)
+        };
     }
 
     pub fn allocate_command_buffers(

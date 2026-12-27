@@ -17,6 +17,8 @@ pub struct EguiRenderer {
 
     textures_to_upload: VecDeque<Vec<(egui::TextureId, egui::epaint::ImageDelta)>>,
     textures_to_free: VecDeque<Vec<egui::TextureId>>,
+    held_frees: Vec<egui::TextureId>,
+    retired_frees: Vec<egui::TextureId>,
 
     frame: Option<EguiFrame>,
 }
@@ -49,13 +51,16 @@ impl EguiRenderer {
             egui_command_pool,
             textures_to_upload: VecDeque::new(),
             textures_to_free: VecDeque::new(),
+            held_frees: Vec::new(),
+            retired_frees: Vec::new(),
             frame: None,
         }
     }
 
-    pub fn deliver_textures_delta(&mut self, textures_delta: egui::TexturesDelta) {
-        self.textures_to_upload.push_back(textures_delta.set);
-        self.textures_to_free.push_back(textures_delta.free);
+    pub fn deliver_textures_delta(&mut self, delta: egui::TexturesDelta) {
+        self.textures_to_upload.push_back(delta.set);
+        self.retired_frees.append(&mut self.held_frees);
+        self.held_frees = delta.free;
     }
 
     pub fn set_frame(&mut self, primitives: Vec<egui::ClippedPrimitive>, pixels_per_point: f32) {
@@ -71,6 +76,9 @@ impl EguiRenderer {
                 .set_textures(queue, self.egui_command_pool, &set)
                 .expect("Failed to set egui textures");
         }
+
+        self.textures_to_free
+            .push_back(std::mem::take(&mut self.retired_frees));
 
         while self.textures_to_free.len() > IN_FLIGHT_FRAME_COUNT {
             let old = self.textures_to_free.pop_front().unwrap();
@@ -88,7 +96,7 @@ impl EguiRenderer {
         render_area: vk::Rect2D,
         extent: vk::Extent2D,
     ) {
-        if let Some(frame) = self.frame.take() {
+        if let Some(frame) = &self.frame {
             let color_attachments = [vk::RenderingAttachmentInfo::default()
                 .image_view(image_view)
                 .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)

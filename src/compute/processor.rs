@@ -1,13 +1,11 @@
 use ash::vk;
 
 use crate::{
-    compute::{
-        force_tool::{Force, ForceTool},
-        physics::Physics,
-    },
+    app::{AppState, ToolSelection},
+    compute::{force_tool::ForceTool, physics::Physics},
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    storage::Storage,
+    storage::{GRID_WIDTH, Storage},
     time_recorder::{TimeRecorder, TimeRecorderLayout, TimestampTicket},
 };
 
@@ -87,7 +85,7 @@ impl Processor {
         &mut self,
         device_context: &DeviceContext,
         storage: &Storage,
-        force: Option<Force>,
+        app_state: &mut AppState,
     ) {
         let device = &device_context.logical_device;
 
@@ -114,28 +112,35 @@ impl Processor {
             {
                 self.time_recorder
                     .collect(device, self.command_buffer, self.timestamp_ticket);
+                
+                app_state.physics_ms = self.time_recorder.average(self.physics.timing_category);
 
                 let (source_group, target_group) = match self.direction {
                     Direction::Forward => (&storage.group_a, &storage.group_b),
                     Direction::Backward => (&storage.group_b, &storage.group_a),
                 };
 
-                self.physics.record(
-                    device_context,
+                device_context.memory_barrier(
                     self.command_buffer,
-                    &mut self.time_recorder,
-                    self.timestamp_ticket,
-                    storage.fixed_set,
-                    source_group.descriptor_set,
-                    &target_group.cell_populations_buffer,
-                    storage,
+                    (
+                        vk::PipelineStageFlags2::COMPUTE_SHADER
+                            | vk::PipelineStageFlags2::VERTEX_SHADER,
+                        vk::AccessFlags2::SHADER_STORAGE_READ
+                            | vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                    ),
+                    (
+                        vk::PipelineStageFlags2::TRANSFER,
+                        vk::AccessFlags2::TRANSFER_WRITE,
+                    ),
                 );
+
+                self.prefill(storage, device, target_group);
 
                 device_context.memory_barrier(
                     self.command_buffer,
                     (
-                        vk::PipelineStageFlags2::COMPUTE_SHADER,
-                        vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                        vk::PipelineStageFlags2::TRANSFER | vk::PipelineStageFlags2::COMPUTE_SHADER,
+                        vk::AccessFlags2::TRANSFER_WRITE | vk::AccessFlags2::SHADER_STORAGE_WRITE,
                     ),
                     (
                         vk::PipelineStageFlags2::COMPUTE_SHADER,
@@ -144,13 +149,30 @@ impl Processor {
                     ),
                 );
 
-                if let Some(force) = force {
-                    self.force_tool.record(
-                        device,
+                self.physics.record(
+                    device_context,
+                    self.command_buffer,
+                    &mut self.time_recorder,
+                    self.timestamp_ticket,
+                    storage.fixed_set,
+                    source_group.descriptor_set,
+                );
+
+                if app_state.using_tool {
+                    device_context.memory_barrier(
                         self.command_buffer,
-                        source_group.descriptor_set,
-                        force,
+                        (
+                            vk::PipelineStageFlags2::COMPUTE_SHADER,
+                            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                        ),
+                        (
+                            vk::PipelineStageFlags2::COMPUTE_SHADER,
+                            vk::AccessFlags2::SHADER_STORAGE_READ
+                                | vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                        ),
                     );
+
+                    self.apply_tools(app_state, device, source_group);
                 }
             }
 
@@ -164,6 +186,69 @@ impl Processor {
         }
 
         self.step_in_flight = true;
+    }
+
+    fn prefill(
+        &mut self,
+        storage: &Storage,
+        device: &ash::Device,
+        target_group: &crate::storage::PingPongGroup,
+    ) {
+        unsafe {
+            device.cmd_fill_buffer(
+                self.command_buffer,
+                target_group.cell_populations_buffer.handle,
+                0,
+                vk::WHOLE_SIZE,
+                0,
+            );
+
+            device.cmd_fill_buffer(
+                self.command_buffer,
+                storage.migrations.handle,
+                0,
+                vk::WHOLE_SIZE,
+                0,
+            );
+        }
+    }
+
+    fn apply_tools(
+        &mut self,
+        app_state: &mut AppState,
+        device: &ash::Device,
+        source_group: &crate::storage::PingPongGroup,
+    ) {
+        let position = app_state.tool_position;
+        if position.x < 0.0
+            || position.y < 0.0
+            || position.x > GRID_WIDTH
+            || position.y > GRID_WIDTH
+        {
+            return;
+        }
+
+        match app_state.tool_selection {
+            ToolSelection::Attract | ToolSelection::Repel => {
+                let force = app_state.tool_strength
+                    * (if matches!(app_state.tool_selection, ToolSelection::Attract) {
+                        1.0
+                    } else {
+                        -1.0
+                    });
+
+                self.force_tool.record(
+                    device,
+                    self.command_buffer,
+                    source_group.descriptor_set,
+                    position,
+                    force,
+                    app_state.tool_size,
+                );
+            }
+
+            _ => {}
+        }
     }
 }
 

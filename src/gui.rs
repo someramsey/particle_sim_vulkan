@@ -1,24 +1,24 @@
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use egui_winit::EventResponse;
 use winit::{event::WindowEvent, window::Window};
 
-use crate::{simulation::Simulation, storage::GRID_WIDTH};
-
-pub enum ToolSelection {
-    None,
-    Repel,
-    Attract,
-}
+use crate::{
+    app::{AppState, ToolSelection},
+    graphics::renderer::Renderer,
+    storage::GRID_WIDTH,
+};
 
 pub struct Gui {
     window: Rc<Window>,
     context: egui::Context,
-    egui_state: egui_winit::State,
+    state: egui_winit::State,
 
-    pub tool_selection: ToolSelection,
-    pub tool_strength: f32,
-    pub tool_size: f32,
+    dirty: bool,
+    repaint_at: Option<Instant>,
 }
 
 impl Gui {
@@ -28,7 +28,7 @@ impl Gui {
         context.set_theme(egui::Theme::Dark);
         egui_extras::install_image_loaders(&context);
 
-        let egui_state: egui_winit::State = egui_winit::State::new(
+        let state: egui_winit::State = egui_winit::State::new(
             context.clone(),
             context.viewport_id(),
             &window,
@@ -40,57 +40,60 @@ impl Gui {
         Self {
             window,
             context,
-            egui_state,
-            tool_strength: 10.0,
-            tool_size: 20.0,
-            tool_selection: ToolSelection::None,
+            state,
+            dirty: true,
+            repaint_at: None,
         }
     }
 
-    pub fn run(&mut self, simulation: &mut Simulation) {
-        let input = self.egui_state.take_egui_input(&self.window);
-        let context = self.context.clone();
-        let output = context.run(input, |ctx| self.build(ctx, simulation));
+    pub fn run(&mut self, app_state: &mut AppState, renderer: &mut Renderer) {
+        let due = self.repaint_at.is_some_and(|t| Instant::now() >= t);
 
-        self.egui_state
+        if !self.dirty && !due {
+            return;
+        }
+
+        let input = self.state.take_egui_input(&self.window);
+        let context = self.context.clone();
+        let output = context.run(input, |ctx| self.build(ctx, app_state));
+
+        self.state
             .handle_platform_output(&self.window, output.platform_output);
 
         let primitives = self
             .context
             .tessellate(output.shapes, output.pixels_per_point);
 
-        simulation
-            .renderer
+        renderer
             .egui_renderer
             .deliver_textures_delta(output.textures_delta);
 
-        simulation
-            .renderer
+        renderer
             .egui_renderer
             .set_frame(primitives, output.pixels_per_point);
+
+        self.dirty = false;
+        self.repaint_at = output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .and_then(|v| Instant::now().checked_add(v.repaint_delay));
     }
 
     pub fn handle_event(&mut self, event: &WindowEvent) -> EventResponse {
-        self.egui_state.on_window_event(&self.window, event)
+        let response = self.state.on_window_event(&self.window, event);
+        self.dirty |= response.repaint;
+        response
     }
 
-    fn build(&mut self, ctx: &egui::Context, simulation: &mut Simulation) {
-        self.debug_window(ctx, simulation);
-        self.time_controls_tray(ctx, simulation);
-        self.tools_tray(ctx);
+    fn build(&mut self, ctx: &egui::Context, app_state: &mut AppState) {
+        self.debug_window(ctx, app_state);
+        self.time_controls_tray(ctx, app_state);
+        self.tools_tray(ctx, app_state);
     }
 
-    fn debug_window(&mut self, ctx: &egui::Context, simulation: &mut Simulation) {
+    fn debug_window(&mut self, ctx: &egui::Context, app_state: &mut AppState) {
         egui::Window::new("Debug").show(ctx, |ui| {
-            let physics_ms = simulation
-                .processor
-                .time_recorder
-                .average(simulation.processor.physics.timing_category);
-
-            let render_ms = simulation
-                .renderer
-                .time_recorder
-                .average(simulation.renderer.scene_rendering_timing_category);
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
 
             let format_time = |label: &str, ms: Option<f64>| {
                 ms.map_or_else(
@@ -99,24 +102,24 @@ impl Gui {
                 )
             };
 
-            ui.label(format_time("Physics time", physics_ms));
-            ui.label(format_time("Render time", render_ms));
+            ui.label(format_time("Physics time", app_state.physics_ms));
+            ui.label(format_time("Render time", app_state.render_ms));
 
-            ui.add(egui::Slider::new(&mut self.tool_strength, 0.0..=50.0));
+            ui.add(egui::Slider::new(&mut app_state.tool_strength, 0.0..=50.0));
             ui.add(egui::Slider::new(
-                &mut self.tool_size,
+                &mut app_state.tool_size,
                 0.0..=(GRID_WIDTH / 2.0),
             ));
         });
     }
 
-    fn time_controls_tray(&self, ctx: &egui::Context, simulation: &mut Simulation) {
+    fn time_controls_tray(&self, ctx: &egui::Context, app_state: &mut AppState) {
         egui::Area::new(egui::Id::new("time_controls"))
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -10.0])
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        let running = simulation.running;
+                        let running = app_state.running;
 
                         let icon = |s: &str| egui::RichText::new(s).size(24.0);
 
@@ -124,26 +127,26 @@ impl Gui {
                             .add_enabled(!running, egui::Button::new(icon("⏵")))
                             .clicked()
                         {
-                            simulation.running = true;
+                            app_state.running = true;
                         }
                         if ui
                             .add_enabled(running, egui::Button::new(icon("⏸")))
                             .clicked()
                         {
-                            simulation.running = false;
+                            app_state.running = false;
                         }
                         if ui
                             .add_enabled(!running, egui::Button::new(icon("⏭")))
                             .clicked()
                         {
-                            simulation.step();
+                            app_state.do_step = true;
                         }
                     });
                 });
             });
     }
 
-    fn tools_tray(&mut self, ctx: &egui::Context) {
+    fn tools_tray(&mut self, ctx: &egui::Context, app_state: &mut AppState) {
         egui::Area::new(egui::Id::new("tools"))
             .anchor(egui::Align2::RIGHT_BOTTOM, [-10.0, -10.0])
             .show(ctx, |ui| {
@@ -157,11 +160,11 @@ impl Gui {
                                     egui::Image::new(egui::include_image!("../assets/hand.svg"))
                                         .fit_to_exact_size(egui::vec2(24.0, 24.0)),
                                 )
-                                .selected(matches!(self.tool_selection, ToolSelection::None)),
+                                .selected(matches!(app_state.tool_selection, ToolSelection::None)),
                             )
                             .clicked()
                         {
-                            self.tool_selection = ToolSelection::None;
+                            app_state.tool_selection = ToolSelection::None;
                         }
 
                         if ui
@@ -170,11 +173,14 @@ impl Gui {
                                     egui::Image::new(egui::include_image!("../assets/attract.svg"))
                                         .fit_to_exact_size(egui::vec2(24.0, 24.0)),
                                 )
-                                .selected(matches!(self.tool_selection, ToolSelection::Attract)),
+                                .selected(matches!(
+                                    app_state.tool_selection,
+                                    ToolSelection::Attract
+                                )),
                             )
                             .clicked()
                         {
-                            self.tool_selection = ToolSelection::Attract;
+                            app_state.tool_selection = ToolSelection::Attract;
                         }
 
                         if ui
@@ -183,11 +189,11 @@ impl Gui {
                                     egui::Image::new(egui::include_image!("../assets/repell.svg"))
                                         .fit_to_exact_size(egui::vec2(24.0, 24.0)),
                                 )
-                                .selected(matches!(self.tool_selection, ToolSelection::Repel)),
+                                .selected(matches!(app_state.tool_selection, ToolSelection::Repel)),
                             )
                             .clicked()
                         {
-                            self.tool_selection = ToolSelection::Repel;
+                            app_state.tool_selection = ToolSelection::Repel;
                         }
                     });
                 });
