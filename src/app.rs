@@ -1,6 +1,6 @@
-use ash::{khr, vk};
+use ash::khr;
 use glam::Vec2;
-use std::{os::raw::c_char, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 use winit::{
     event::{MouseScrollDelta, WindowEvent},
     event_loop::ActiveEventLoop,
@@ -17,6 +17,7 @@ use crate::{
     graphics::renderer::Renderer,
     gui::Gui,
     storage::Storage,
+    vulkan_context::VulkanContext,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -73,34 +74,9 @@ pub struct App {
     buffer_manager: BufferManager,
     device_context: DeviceContext,
 
-    ash_instance: ash::Instance,
-    _ash_entry: ash::Entry,
+    vulkan_context: VulkanContext,
 
     window: Rc<Window>,
-}
-
-const VULKAN_API_VERSION: u32 = vk::make_api_version(0, 1, 3, 0);
-
-fn create_instance(entry: &ash::Entry, enabled_extension_names: &[*const c_char]) -> ash::Instance {
-    let app_info = vk::ApplicationInfo::default().api_version(VULKAN_API_VERSION);
-
-    let validation_layers = [c"VK_LAYER_KHRONOS_validation".as_ptr()];
-    let layers: &[*const c_char] = if cfg!(debug_assertions) {
-        &validation_layers
-    } else {
-        &[]
-    };
-
-    let info = vk::InstanceCreateInfo::default()
-        .application_info(&app_info)
-        .enabled_layer_names(layers)
-        .enabled_extension_names(enabled_extension_names);
-
-    unsafe {
-        entry
-            .create_instance(&info, None)
-            .expect("Failed to create Vulkan instance")
-    }
 }
 
 impl App {
@@ -111,39 +87,45 @@ impl App {
 
         let gui = Gui::new(window.clone());
 
-        let entry = unsafe { ash::Entry::load().expect("Failed to load vulkan") };
         let instance_extensions = ash_window::enumerate_required_extensions(display_handle)
-            .unwrap()
-            .to_vec();
+            .expect("Failed to enumerate required extensions for window surface");
 
-        let ash_instance = create_instance(&entry, &instance_extensions);
+        let vulkan_context = VulkanContext::new(instance_extensions);
 
-        let surface_loader = khr::surface::Instance::new(&entry, &ash_instance);
+        let surface_loader =
+            khr::surface::Instance::new(&vulkan_context.entry, &vulkan_context.instance);
+
         let surface = unsafe {
-            ash_window::create_surface(&entry, &ash_instance, display_handle, window_handle, None)
-                .expect("Failed to create surface")
+            ash_window::create_surface(
+                &vulkan_context.entry,
+                &vulkan_context.instance,
+                display_handle,
+                window_handle,
+                None,
+            )
+            .expect("Failed to create surface")
         };
 
         let device_context =
-            unsafe { DeviceContext::create(&ash_instance, &surface_loader, surface) };
+            unsafe { DeviceContext::create(&vulkan_context.instance, &surface_loader, surface) };
 
         let allocator = unsafe {
-            vk_mem::Allocator::new(vk_mem::AllocatorCreateInfo::new(
-                &ash_instance,
-                &device_context.logical_device,
-                device_context.physical_device,
-            ))
-            .expect("Failed to create allocator")
+            Arc::new(
+                vk_mem::Allocator::new(vk_mem::AllocatorCreateInfo::new(
+                    &vulkan_context.instance,
+                    &device_context.logical_device,
+                    device_context.physical_device,
+                ))
+                .expect("Failed to create allocator"),
+            )
         };
-
-        let allocator = Arc::new(allocator);
 
         let mut buffer_manager = BufferManager::new(allocator.clone());
 
         let storage = Storage::new(&device_context, &mut buffer_manager);
 
         let renderer = Renderer::new(
-            &ash_instance,
+            &vulkan_context.instance,
             &device_context,
             surface_loader,
             &storage,
@@ -159,13 +141,12 @@ impl App {
             state: AppState::new(),
             gui,
             window,
-            ash_instance,
             device_context,
             buffer_manager,
             storage,
             renderer,
             processor,
-            _ash_entry: entry,
+            vulkan_context,
         }
     }
 
@@ -284,7 +265,9 @@ impl App {
         let device = &self.device_context.logical_device;
 
         unsafe {
-            device.device_wait_idle().unwrap();
+            if let Err(err) = device.device_wait_idle() {
+                eprintln!("device_wait_idle failed: {err}");
+            }
 
             self.processor.destroy(device);
             self.renderer.destroy(device);
@@ -294,7 +277,7 @@ impl App {
             self.buffer_manager.destroy();
             self.device_context.destroy();
 
-            self.ash_instance.destroy_instance(None);
+            self.vulkan_context.destroy();
         }
     }
 }
