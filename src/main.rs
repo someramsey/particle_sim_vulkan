@@ -8,7 +8,6 @@ mod device_destructible;
 mod graphics;
 mod gui;
 mod shader_file;
-mod simulation;
 mod storage;
 mod time_recorder;
 
@@ -43,7 +42,7 @@ impl ApplicationHandler for Runner {
                 .create_window(attrs)
                 .expect("Failed to create window");
 
-            let app = App::new(event_loop, window);
+            let app = App::new(window);
 
             *self = Self::Running(app);
         }

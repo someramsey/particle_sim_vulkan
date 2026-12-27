@@ -1,5 +1,6 @@
+use ash::{khr, vk};
 use glam::Vec2;
-use std::rc::Rc;
+use std::{os::raw::c_char, rc::Rc, sync::Arc};
 use winit::{
     event::{MouseScrollDelta, WindowEvent},
     event_loop::ActiveEventLoop,
@@ -7,7 +8,16 @@ use winit::{
     window::Window,
 };
 
-use crate::{camera::Camera, compute::processor::Direction, gui::Gui, simulation::Simulation};
+use crate::{
+    buffer_manager::BufferManager,
+    camera::Camera,
+    compute::processor::{Direction, Processor},
+    device_context::DeviceContext,
+    device_destructible::DeviceDestructible,
+    graphics::renderer::Renderer,
+    gui::Gui,
+    storage::Storage,
+};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum ToolSelection {
@@ -53,30 +63,109 @@ impl AppState {
 }
 
 pub struct App {
-    simulation: Simulation,
-    gui: Gui,
     state: AppState,
+
+    renderer: Renderer,
+    processor: Processor,
+    gui: Gui,
+
+    storage: Storage,
+    buffer_manager: BufferManager,
+    device_context: DeviceContext,
+
+    ash_instance: ash::Instance,
+    _ash_entry: ash::Entry,
 
     window: Rc<Window>,
 }
 
+const VULKAN_API_VERSION: u32 = vk::make_api_version(0, 1, 3, 0);
+
+fn create_instance(entry: &ash::Entry, enabled_extension_names: &[*const c_char]) -> ash::Instance {
+    let app_info = vk::ApplicationInfo::default().api_version(VULKAN_API_VERSION);
+
+    let validation_layers = [c"VK_LAYER_KHRONOS_validation".as_ptr()];
+    let layers: &[*const c_char] = if cfg!(debug_assertions) {
+        &validation_layers
+    } else {
+        &[]
+    };
+
+    let info = vk::InstanceCreateInfo::default()
+        .application_info(&app_info)
+        .enabled_layer_names(layers)
+        .enabled_extension_names(enabled_extension_names);
+
+    unsafe {
+        entry
+            .create_instance(&info, None)
+            .expect("Failed to create Vulkan instance")
+    }
+}
+
 impl App {
-    pub fn new(event_loop: &ActiveEventLoop, window: Window) -> Self {
-        let simulation = Simulation::new(
-            event_loop.display_handle().unwrap().as_raw(),
-            window.window_handle().unwrap().as_raw(),
+    pub fn new(window: Window) -> Self {
+        let window = Rc::new(window);
+        let display_handle = window.display_handle().unwrap().as_raw();
+        let window_handle = window.window_handle().unwrap().as_raw();
+
+        let gui = Gui::new(window.clone());
+
+        let entry = unsafe { ash::Entry::load().expect("Failed to load vulkan") };
+        let instance_extensions = ash_window::enumerate_required_extensions(display_handle)
+            .unwrap()
+            .to_vec();
+
+        let ash_instance = create_instance(&entry, &instance_extensions);
+
+        let surface_loader = khr::surface::Instance::new(&entry, &ash_instance);
+        let surface = unsafe {
+            ash_window::create_surface(&entry, &ash_instance, display_handle, window_handle, None)
+                .expect("Failed to create surface")
+        };
+
+        let device_context =
+            unsafe { DeviceContext::create(&ash_instance, &surface_loader, surface) };
+
+        let allocator = unsafe {
+            vk_mem::Allocator::new(vk_mem::AllocatorCreateInfo::new(
+                &ash_instance,
+                &device_context.logical_device,
+                device_context.physical_device,
+            ))
+            .expect("Failed to create allocator")
+        };
+
+        let allocator = Arc::new(allocator);
+
+        let mut buffer_manager = BufferManager::new(allocator.clone());
+
+        let storage = Storage::new(&device_context, &mut buffer_manager);
+
+        let renderer = Renderer::new(
+            &ash_instance,
+            &device_context,
+            surface_loader,
+            &storage,
+            surface,
+            allocator,
             window.inner_size().width,
             window.inner_size().height,
         );
 
-        let window = Rc::new(window);
-        let gui = Gui::new(window.clone());
+        let processor = Processor::new(&device_context, &storage);
 
         Self {
-            simulation,
+            state: AppState::new(),
             gui,
             window,
-            state: AppState::new(),
+            ash_instance,
+            device_context,
+            buffer_manager,
+            storage,
+            renderer,
+            processor,
+            _ash_entry: entry,
         }
     }
 
@@ -139,14 +228,12 @@ impl App {
 
     fn zoom(&mut self, mouse_position: Vec2, delta: f32) {
         let before = self
-            .simulation
             .renderer
             .screen_to_world(mouse_position, &self.state.camera);
 
         self.state.camera.zoom_by(delta);
 
         let after = self
-            .simulation
             .renderer
             .screen_to_world(mouse_position, &self.state.camera);
 
@@ -155,11 +242,9 @@ impl App {
 
     fn pan(&mut self, old_mouse_position: Vec2, new_mouse_position: Vec2) {
         let before = self
-            .simulation
             .renderer
             .screen_to_world(old_mouse_position, &self.state.camera);
         let after = self
-            .simulation
             .renderer
             .screen_to_world(new_mouse_position, &self.state.camera);
 
@@ -167,39 +252,49 @@ impl App {
     }
 
     pub fn update(&mut self) {
-        self.gui.run(&mut self.state, &mut self.simulation.renderer);
+        self.gui.run(&mut self.state, &mut self.renderer);
 
         if self.state.running || self.state.do_step {
             if self.state.using_tool {
                 self.state.tool_position = self
-                    .simulation
                     .renderer
                     .screen_to_world(self.state.mouse_position, &self.state.camera);
             }
 
-            self.simulation.processor.step(
-                &self.simulation.device_context,
-                &self.simulation.storage,
-                &mut self.state,
-            );
+            self.processor
+                .step(&self.device_context, &self.storage, &mut self.state);
 
             self.state.do_step = false;
         }
 
-        let particles_set = match self.simulation.processor.direction {
-            Direction::Forward => self.simulation.storage.group_a.descriptor_set,
-            Direction::Backward => self.simulation.storage.group_b.descriptor_set,
+        let particles_set = match self.processor.direction {
+            Direction::Forward => self.storage.group_a.descriptor_set,
+            Direction::Backward => self.storage.group_b.descriptor_set,
         };
 
-        self.simulation.renderer.step(
-            &self.simulation.device_context,
+        self.renderer.step(
+            &self.device_context,
             particles_set,
-            self.simulation.storage.fixed_set,
+            self.storage.fixed_set,
             &mut self.state,
         );
     }
 
-    pub fn destroy(self) {
-        self.simulation.destroy();
+    pub fn destroy(mut self) {
+        let device = &self.device_context.logical_device;
+
+        unsafe {
+            device.device_wait_idle().unwrap();
+
+            self.processor.destroy(device);
+            self.renderer.destroy(device);
+
+            self.storage
+                .destroy(&self.device_context, &mut self.buffer_manager);
+            self.buffer_manager.destroy();
+            self.device_context.destroy();
+
+            self.ash_instance.destroy_instance(None);
+        }
     }
 }
