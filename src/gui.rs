@@ -26,6 +26,7 @@ pub struct Gui {
     dirty: bool,
     repaint_at: Option<Instant>,
 
+    notice: Option<(&'static str, Instant)>,
     show_debug: bool,
 }
 
@@ -52,6 +53,7 @@ impl Gui {
             dirty: true,
             repaint_at: None,
             show_debug: false,
+            notice: None,
         }
     }
 
@@ -99,6 +101,7 @@ impl Gui {
         self.debug_window(ctx, app_state);
         self.tools(ctx, app_state);
         self.time_controls_tray(ctx, app_state);
+        self.notice_pill(ctx);
     }
 
     fn debug_window(&mut self, ctx: &egui::Context, app_state: &mut AppState) {
@@ -119,7 +122,9 @@ impl Gui {
             });
     }
 
-    fn time_controls_tray(&self, ctx: &egui::Context, app_state: &mut AppState) {
+    fn time_controls_tray(&mut self, ctx: &egui::Context, app_state: &mut AppState) {
+        let mut action = None;
+
         egui::Area::new(egui::Id::new("time_controls"))
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -10.0])
             .show(ctx, |ui| {
@@ -149,17 +154,54 @@ impl Gui {
 
                         if button(!running, "⏵", "Resume", PLAY_PAUSE) {
                             app_state.running = true;
+                            action = Some("Resumed");
                         }
 
                         if button(running, "⏸", "Pause", PLAY_PAUSE) {
                             app_state.running = false;
+                            action = Some("Paused");
                         }
 
                         if button(!running, "⏭", "Step", STEP) {
                             app_state.do_step = true;
+                            action = Some("Stepped");
                         }
                     });
                 });
+            });
+
+        if let Some(text) = action {
+            self.notice = Some((text, Instant::now()));
+            ctx.request_repaint();
+        }
+    }
+
+    fn notice_pill(&self, ctx: &egui::Context) {
+        const FADE: f32 = 2.2;
+
+        let Some((text, at)) = self.notice else {
+            return;
+        };
+
+        let opacity = 1.0 - at.elapsed().as_secs_f32() / FADE;
+        if opacity <= 0.0 {
+            return;
+        }
+
+        ctx.request_repaint();
+
+        egui::Area::new(egui::Id::new("notice"))
+            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -60.0])
+            .interactable(false)
+            .fade_in(false)
+            .show(ctx, |ui| {
+                ui.set_opacity(opacity);
+
+                egui::Frame::popup(ui.style())
+                    .inner_margin(8.0)
+                    .show(ui, |ui| {
+                        ui.add(egui::Label::new(text).extend());
+                    });
             });
     }
 
