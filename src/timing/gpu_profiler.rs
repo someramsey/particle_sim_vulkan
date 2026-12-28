@@ -1,8 +1,9 @@
 use ash::vk;
 
-use crate::{device_context::DeviceContext, device_destructible::DeviceDestructible};
-
-const SAMPLE_WINDOW: usize = 120;
+use crate::{
+    device_context::DeviceContext, device_destructible::DeviceDestructible,
+    timing::sample_window::SampleWindow,
+};
 
 #[derive(Clone, Copy)]
 pub struct TimingCategoryTicket {
@@ -16,12 +17,12 @@ pub struct TimestampTicket {
 }
 
 #[derive(Default)]
-pub struct TimeRecorderLayout {
+pub struct GpuProfilerLayout {
     ticket_count: u32,
     category_count: u32,
 }
 
-impl TimeRecorderLayout {
+impl GpuProfilerLayout {
     pub fn new() -> Self {
         Self {
             ticket_count: 0,
@@ -46,43 +47,14 @@ impl TimeRecorderLayout {
     }
 }
 
-#[derive(Clone)]
-struct TimingLog {
-    samples: [f64; SAMPLE_WINDOW],
-    next: usize,
-    filled_length: usize,
-}
-
-impl TimingLog {
-    fn new() -> Self {
-        Self {
-            samples: [0.0; SAMPLE_WINDOW],
-            next: 0,
-            filled_length: 0,
-        }
-    }
-
-    fn push(&mut self, ms: f64) {
-        self.samples[self.next] = ms;
-        self.next = (self.next + 1) % SAMPLE_WINDOW;
-        self.filled_length = (self.filled_length + 1).min(SAMPLE_WINDOW);
-    }
-
-    fn average(&self) -> Option<f64> {
-        (self.filled_length > 0).then(|| {
-            self.samples[..self.filled_length].iter().sum::<f64>() / self.filled_length as f64
-        })
-    }
-}
-
-struct TimeRecorderState {
+struct GpuProfilerState {
     query_pool: vk::QueryPool,
-    logs: Vec<TimingLog>,
+    logs: Vec<SampleWindow>,
     period_ms: f64,
     timestamp_mask: u64,
 }
 
-impl TimeRecorderState {
+impl GpuProfilerState {
     fn elapsed_ms_between(&self, start: u64, end: u64) -> f64 {
         (end.wrapping_sub(start) & self.timestamp_mask) as f64 * self.period_ms
     }
@@ -104,10 +76,10 @@ impl TimeRecorderState {
     }
 }
 
-pub struct TimeRecorder(Option<TimeRecorderState>);
+pub struct GpuProfiler(Option<GpuProfilerState>);
 
-impl TimeRecorder {
-    pub fn new(layout: TimeRecorderLayout, device_context: &DeviceContext) -> Self {
+impl GpuProfiler {
+    pub fn new(layout: GpuProfilerLayout, device_context: &DeviceContext) -> Self {
         let Some(support) = &device_context.timestamp_support else {
             return Self(None);
         };
@@ -142,9 +114,9 @@ impl TimeRecorder {
 
         const NANOS_PER_MILLI: f64 = 1.0e6;
 
-        Self(Some(TimeRecorderState {
+        Self(Some(GpuProfilerState {
             query_pool,
-            logs: vec![TimingLog::new(); layout.category_count as usize],
+            logs: vec![SampleWindow::new(); layout.category_count as usize],
             period_ms: support.period_ns as f64 / NANOS_PER_MILLI,
             timestamp_mask,
         }))
@@ -240,7 +212,7 @@ impl TimeRecorder {
     }
 }
 
-impl DeviceDestructible for TimeRecorder {
+impl DeviceDestructible for GpuProfiler {
     unsafe fn destroy(self, device: &ash::Device) {
         if let Some(state) = self.0 {
             unsafe { device.destroy_query_pool(state.query_pool, None) };

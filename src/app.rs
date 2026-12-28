@@ -1,11 +1,6 @@
 use ash::khr;
 use glam::{UVec2, Vec2};
-use std::{
-    cmp::min,
-    rc::Rc,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{cmp::min, rc::Rc, sync::Arc};
 use winit::{
     event::{MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow},
@@ -22,6 +17,7 @@ use crate::{
     graphics::renderer::Renderer,
     gui::Gui,
     storage::Storage,
+    timing::ticker::Ticker,
     vulkan_context::VulkanContext,
 };
 
@@ -33,6 +29,25 @@ pub enum ToolSelection {
     None,
     Repel,
     Attract,
+}
+
+pub struct TimingStats {
+    pub render_target_fps: f64,
+    pub simulation_target_fps: f64,
+
+    pub physics_ms: Option<f64>,
+    pub scene_render_ms: Option<f64>,
+}
+
+impl TimingStats {
+    pub fn new() -> Self {
+        Self {
+            render_target_fps: RENDER_FPS,
+            simulation_target_fps: SIMULATION_FPS,
+            physics_ms: None,
+            scene_render_ms: None,
+        }
+    }
 }
 
 pub struct AppState {
@@ -49,8 +64,7 @@ pub struct AppState {
     pub tool_strength: f32,
     pub tool_size: f32,
 
-    pub physics_ms: Option<f64>,
-    pub render_ms: Option<f64>,
+    pub timing_stats: TimingStats,
 }
 
 impl AppState {
@@ -64,11 +78,10 @@ impl AppState {
             tool_selection: ToolSelection::None,
             tool_strength: 10.0,
             tool_size: 20.0,
-            physics_ms: None,
-            render_ms: None,
             do_step: false,
             tool_position: Vec2::ZERO,
             camera: Camera::new(),
+            timing_stats: TimingStats::new(),
         }
     }
 }
@@ -86,25 +99,10 @@ pub struct App {
 
     vulkan_context: VulkanContext,
 
-    next_simulation: Instant,
-    next_render: Instant,
+    render_ticker: Ticker,
+    simulation_ticker: Ticker,
 
     window: Rc<Window>,
-}
-
-fn is_due(deadline: &mut Instant, fps: f64) -> bool {
-    let now = Instant::now();
-    if now < *deadline {
-        return false;
-    }
-
-    let interval = Duration::from_secs_f64(1.0 / fps);
-    *deadline += interval;
-
-    if *deadline <= now {
-        *deadline = now + interval;
-    }
-    true
 }
 
 impl App {
@@ -176,8 +174,8 @@ impl App {
             renderer,
             processor,
             vulkan_context,
-            next_render: Instant::now(),
-            next_simulation: Instant::now(),
+            render_ticker: Ticker::new(),
+            simulation_ticker: Ticker::new(),
         }
     }
 
@@ -269,10 +267,8 @@ impl App {
         self.state.camera.pan(before - after);
     }
 
-    pub fn update(&mut self, event_loop: &ActiveEventLoop) {
-        if is_due(&mut self.next_simulation, SIMULATION_FPS)
-            && (self.state.running || self.state.do_step)
-        {
+    fn update_simulation(&mut self) {
+        if self.state.running || self.state.do_step {
             if self.state.using_tool {
                 self.state.tool_position = self
                     .renderer
@@ -283,27 +279,47 @@ impl App {
                 .step(&self.device_context, &self.storage, &mut self.state);
             self.state.do_step = false;
         }
+    }
 
-        if !self.state.minimized && is_due(&mut self.next_render, RENDER_FPS) {
-            self.gui.run(&mut self.state, &mut self.renderer);
+    fn update_render(&mut self) {
+        self.gui.run(&mut self.state, &mut self.renderer);
 
-            let particles_set = match self.processor.direction {
-                Direction::Forward => self.storage.group_a.descriptor_set,
-                Direction::Backward => self.storage.group_b.descriptor_set,
-            };
+        let particles_set = match self.processor.direction {
+            Direction::Forward => self.storage.group_a.descriptor_set,
+            Direction::Backward => self.storage.group_b.descriptor_set,
+        };
 
-            self.renderer.step(
-                &self.device_context,
-                particles_set,
-                self.storage.fixed_set,
-                &mut self.state,
-            );
+        self.renderer.step(
+            &self.device_context,
+            particles_set,
+            self.storage.fixed_set,
+            &mut self.state,
+        );
+    }
+
+    pub fn update(&mut self, event_loop: &ActiveEventLoop) {
+        if self
+            .simulation_ticker
+            .is_due(self.state.timing_stats.simulation_target_fps)
+        {
+            self.update_simulation();
+        }
+
+        if !self.state.minimized
+            && self
+                .render_ticker
+                .is_due(self.state.timing_stats.render_target_fps)
+        {
+            self.update_render();
         }
 
         let wake = if self.state.minimized {
-            self.next_simulation
+            self.simulation_ticker.next_tick()
         } else {
-            min(self.next_simulation, self.next_render)
+            min(
+                self.simulation_ticker.next_tick(),
+                self.render_ticker.next_tick(),
+            )
         };
 
         event_loop.set_control_flow(ControlFlow::WaitUntil(wake));

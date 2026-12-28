@@ -6,7 +6,7 @@ use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     storage::{GRID_WIDTH, Storage},
-    time_recorder::{TimeRecorder, TimeRecorderLayout, TimestampTicket},
+    timing::gpu_profiler::{GpuProfiler, GpuProfilerLayout, TimestampTicket},
     vulkan_context::VulkanContext,
 };
 
@@ -32,7 +32,7 @@ pub struct Processor {
 
     step_in_flight: bool,
 
-    pub time_recorder: TimeRecorder,
+    profiler: GpuProfiler,
     timestamp_ticket: TimestampTicket,
 
     pub direction: Direction,
@@ -78,13 +78,13 @@ impl Processor {
                 .unwrap()
         };
 
-        let mut time_recorder_layout = TimeRecorderLayout::new();
+        let mut time_recorder_layout = GpuProfilerLayout::new();
         let timestamp_ticket = time_recorder_layout.create_timestamp_ticket();
 
         let physics = Physics::new(device_context, &mut time_recorder_layout, storage);
         let force_tool = ForceTool::new(device_context, storage);
 
-        let time_recorder = TimeRecorder::new(time_recorder_layout, device_context);
+        let profiler = GpuProfiler::new(time_recorder_layout, device_context);
 
         Processor {
             command_pool,
@@ -92,7 +92,7 @@ impl Processor {
             is_done_fence,
             direction: Direction::Forward,
             step_in_flight: false,
-            time_recorder,
+            profiler,
             timestamp_ticket,
             physics,
             force_tool,
@@ -129,10 +129,11 @@ impl Processor {
                 .begin_command_buffer(self.command_buffer, &info)
                 .unwrap();
             {
-                self.time_recorder
+                self.profiler
                     .collect(device, self.command_buffer, self.timestamp_ticket);
 
-                app_state.physics_ms = self.time_recorder.average(self.physics.timing_category);
+                app_state.timing_stats.physics_ms =
+                    self.profiler.average(self.physics.timing_category);
 
                 let (source_group, target_group) = match self.direction {
                     Direction::Forward => (&storage.group_a, &storage.group_b),
@@ -173,7 +174,7 @@ impl Processor {
                 self.physics.record(
                     device_context,
                     self.command_buffer,
-                    &mut self.time_recorder,
+                    &mut self.profiler,
                     self.timestamp_ticket,
                     storage.fixed_set,
                     source_group.descriptor_set,
@@ -279,7 +280,7 @@ impl DeviceDestructible for Processor {
         unsafe {
             self.force_tool.destroy(device);
             self.physics.destroy(device);
-            self.time_recorder.destroy(device);
+            self.profiler.destroy(device);
 
             device.destroy_fence(self.is_done_fence, None);
             device.destroy_command_pool(self.command_pool, None);

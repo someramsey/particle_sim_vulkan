@@ -12,7 +12,9 @@ use crate::{
         PARTICLE_BODY_REPULSION_STRENGTH, PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE,
         PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Storage,
     },
-    time_recorder::{TimeRecorder, TimeRecorderLayout, TimestampTicket, TimingCategoryTicket},
+    timing::gpu_profiler::{
+        GpuProfiler, GpuProfilerLayout, TimestampTicket, TimingCategoryTicket,
+    },
     vulkan_context::VulkanContext,
 };
 
@@ -57,7 +59,7 @@ pub struct Physics {
 impl Physics {
     pub fn new(
         device_context: &DeviceContext,
-        time_recorder_layout: &mut TimeRecorderLayout,
+        time_recorder_layout: &mut GpuProfilerLayout,
         storage: &Storage,
     ) -> Self {
         let device = &device_context.logical_device;
@@ -126,7 +128,7 @@ impl Physics {
         &self,
         device_context: &DeviceContext,
         command_buffer: vk::CommandBuffer,
-        time_recorder: &mut TimeRecorder,
+        time_recorder: &mut GpuProfiler,
         timestamp_ticket: TimestampTicket,
         fixed_set: vk::DescriptorSet,
         ping_pong_set: vk::DescriptorSet,

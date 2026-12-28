@@ -117,8 +117,8 @@ impl Gui {
                     )
                 };
 
-                ui.label(format_time("Physics time", app_state.physics_ms));
-                ui.label(format_time("Render time", app_state.render_ms));
+                ui.label(format_time("Physics time", app_state.timing_stats.physics_ms));
+                ui.label(format_time("Scene render time", app_state.timing_stats.scene_render_ms));
             });
     }
 

@@ -9,7 +9,7 @@ mod graphics;
 mod gui;
 mod shader_file;
 mod storage;
-mod time_recorder;
+mod timing;
 mod vulkan_context;
 
 use winit::{

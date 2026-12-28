@@ -4,7 +4,7 @@ use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     graphics::renderer::IN_FLIGHT_FRAME_COUNT,
-    time_recorder::{TimeRecorderLayout, TimestampTicket},
+    timing::gpu_profiler::{GpuProfilerLayout, TimestampTicket},
 };
 
 pub struct FrameInFlight {
@@ -23,7 +23,7 @@ pub struct FrameInFlightCarousel {
 impl FrameInFlightCarousel {
     pub fn new(
         device_context: &DeviceContext,
-        time_recorder_layout: &mut TimeRecorderLayout,
+        time_recorder_layout: &mut GpuProfilerLayout,
     ) -> Self {
         let command_pool = unsafe {
             let info = vk::CommandPoolCreateInfo::default()

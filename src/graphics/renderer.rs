@@ -11,7 +11,7 @@ use crate::{
         swapchain_context::SwapchainImageHandle,
     },
     storage::{GRID_WIDTH, PARTICLE_BODY_RADIUS, Storage},
-    time_recorder::{TimeRecorder, TimeRecorderLayout, TimestampTicket, TimingCategoryTicket},
+    timing::gpu_profiler::{GpuProfiler, GpuProfilerLayout, TimestampTicket, TimingCategoryTicket},
     vulkan_context::VulkanContext,
 };
 use ash::{khr, vk};
@@ -135,7 +135,8 @@ pub struct Renderer {
     rect_renderer: RectRenderer,
     pub egui_renderer: EguiRenderer,
 
-    time_recorder: TimeRecorder,
+    profiler: GpuProfiler,
+
     scene_rendering_timing_category: TimingCategoryTicket,
 }
 
@@ -149,7 +150,7 @@ impl Renderer {
         allocator: Arc<Allocator>,
         window_size: UVec2,
     ) -> Self {
-        let mut time_recorder_layout = TimeRecorderLayout::new();
+        let mut time_recorder_layout = GpuProfilerLayout::new();
 
         let presenter = Presenter::new(
             instance,
@@ -169,12 +170,12 @@ impl Renderer {
             EguiRenderer::new(device_context, allocator, presenter.surface_format.format);
 
         let scene_rendering_timing_category = time_recorder_layout.create_timing_category_ticket();
-        let time_recorder = TimeRecorder::new(time_recorder_layout, device_context);
+        let profiler = GpuProfiler::new(time_recorder_layout, device_context);
 
         Renderer {
             presenter,
             frame_in_flight_carousel,
-            time_recorder,
+            profiler,
             particle_renderer,
             rect_renderer,
             egui_renderer,
@@ -258,7 +259,7 @@ impl Renderer {
     }
 
     fn render_scene(
-        time_recorder: &TimeRecorder,
+        time_recorder: &GpuProfiler,
         scene_rendering_timing_category: TimingCategoryTicket,
         rect_renderer: &RectRenderer,
         particle_renderer: &ParticleRenderer,
@@ -398,9 +399,8 @@ impl Renderer {
 
         self.egui_renderer.sync_egui_textures(device_context.queue);
 
-        app_state.render_ms = self
-            .time_recorder
-            .average(self.scene_rendering_timing_category);
+        app_state.timing_stats.scene_render_ms =
+            self.profiler.average(self.scene_rendering_timing_category);
 
         let Some(swapchain_image_slot) = (unsafe {
             self.presenter
@@ -426,7 +426,7 @@ impl Renderer {
                 .unwrap();
         }
 
-        self.time_recorder
+        self.profiler
             .collect(device, frame.command_buffer, frame.timestamp_ticket);
 
         Self::transition_to_attachment(
@@ -451,7 +451,7 @@ impl Renderer {
         }
 
         Self::render_scene(
-            &self.time_recorder,
+            &self.profiler,
             self.scene_rendering_timing_category,
             &self.rect_renderer,
             &self.particle_renderer,
@@ -515,7 +515,7 @@ impl Renderer {
 impl DeviceDestructible for Renderer {
     unsafe fn destroy(self, device: &ash::Device) {
         unsafe {
-            self.time_recorder.destroy(device);
+            self.profiler.destroy(device);
             self.presenter.destroy(device);
             self.frame_in_flight_carousel.destroy(device);
             self.particle_renderer.destroy(device);
