@@ -4,10 +4,7 @@ use glam::{Vec2, Vec3};
 use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    graphics::{
-        renderer::{self, CameraProjection},
-        swapchain_context::SwapchainContext,
-    },
+    graphics::renderer::{self, CameraProjection},
     shader_file::include_shader_file,
 };
 
@@ -26,7 +23,7 @@ pub struct RectRenderer {
 }
 
 impl RectRenderer {
-    pub fn new(device_context: &DeviceContext, swapchain_context: &SwapchainContext) -> Self {
+    pub fn new(device_context: &DeviceContext, color_format: vk::Format) -> Self {
         let device = &device_context.logical_device;
 
         let push_ranges = [vk::PushConstantRange::default()
@@ -45,7 +42,7 @@ impl RectRenderer {
 
         let pipeline = renderer::create_scene_pipeline(
             device_context,
-            swapchain_context.format,
+            color_format,
             pipeline_layout,
             include_shader_file!("graphics.draw_rect.vert.spv"),
             include_shader_file!("graphics.draw_rect.frag.spv"),
