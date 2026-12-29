@@ -6,7 +6,7 @@ use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     storage::{GRID_WIDTH, Storage},
-    timing::gpu_timestamper::{GpuTimestamperLayout, TimestampTicket},
+    timing::gpu_timestamper::{GpuTimestamperLayout, TimestampPairTicket},
     vulkan_context::VulkanContext,
 };
 
@@ -28,7 +28,7 @@ impl Direction {
 pub struct Processor {
     command_pool: vk::CommandPool,
     command_buffer: vk::CommandBuffer,
-    timestamp_ticket: TimestampTicket,
+    timestamp_ticket: TimestampPairTicket,
     is_done_fence: vk::Fence,
 
     step_in_flight: bool,
@@ -80,10 +80,16 @@ impl Processor {
         let mut gpu_timestamper_layout = GpuTimestamperLayout::new();
         let timestamp_ticket = gpu_timestamper_layout.timestamp_ticket();
 
-        let physics = Physics::new(device_context, storage);
+        let physics_timing_category = gpu_timestamper_layout.category_ticket();
+        let physics = Physics::new(device_context, storage, physics_timing_category);
+
         let force_tool = ForceTool::new(device_context, storage);
 
-        let profiler = Profiler::new(gpu_timestamper_layout, device_context);
+        let profiler = Profiler::new(
+            device_context,
+            gpu_timestamper_layout,
+            physics_timing_category,
+        );
 
         Processor {
             command_pool,
@@ -174,7 +180,7 @@ impl Processor {
                 self.physics.record(
                     device_context,
                     self.command_buffer,
-                    &mut self.profiler,
+                    &mut self.profiler.gpu_timestamper,
                     self.timestamp_ticket,
                     storage.fixed_set,
                     source_group.descriptor_set,

@@ -7,7 +7,8 @@ use crate::{
     timing::{
         cpu_time_sampler::TimeSampler,
         gpu_timestamper::{
-            GpuTimestamper, GpuTimestamperLayout, GpuTimingCategory, TimestampTicket,
+            GpuTimestamper, GpuTimestamperLayout, GpuTimingCategory, TimestampPairTicket,
+            TimestampCategoryTicket,
         },
         rolling_average::RollingAverage,
         window_average::SampleWindowAverage,
@@ -15,22 +16,21 @@ use crate::{
 };
 
 pub struct Profiler {
-    pub gpu_timestamper: GpuTimestamper,
-    pub physics_category: GpuTimingCategory<RollingAverage>,
     frame_time_sampler: TimeSampler<SampleWindowAverage>,
+    physics_category: GpuTimingCategory<RollingAverage>,
+
+    pub gpu_timestamper: GpuTimestamper,
 }
 
 impl Profiler {
     pub fn new(
-        mut gpu_timestamper_layout: GpuTimestamperLayout,
         device_context: &DeviceContext,
+        gpu_timestamper_layout: GpuTimestamperLayout,
+        physics_ticket: TimestampCategoryTicket,
     ) -> Self {
         let frame_time_sampler = TimeSampler::new(SampleWindowAverage::new());
 
-        let physics_category = GpuTimingCategory::new(
-            RollingAverage::new(),
-            gpu_timestamper_layout.category_ticket(),
-        );
+        let physics_category = GpuTimingCategory::new(RollingAverage::new(), physics_ticket);
 
         let gpu_timestamper = GpuTimestamper::new(gpu_timestamper_layout, device_context);
 
@@ -44,7 +44,7 @@ impl Profiler {
     pub fn record(
         &mut self,
         device: &ash::Device,
-        timestamp_ticket: TimestampTicket,
+        timestamp_ticket: TimestampPairTicket,
         app_state: &mut AppState,
     ) {
         self.gpu_timestamper.collect(device, timestamp_ticket);
@@ -58,7 +58,7 @@ impl Profiler {
         &mut self,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
-        timestamp_ticket: TimestampTicket,
+        timestamp_ticket: TimestampPairTicket,
     ) {
         self.gpu_timestamper
             .reset_slots(device, command_buffer, timestamp_ticket);

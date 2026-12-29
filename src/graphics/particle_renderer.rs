@@ -3,7 +3,10 @@ use ash::vk;
 use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    graphics::renderer::{self, CameraProjection},
+    graphics::{
+        renderer::CameraProjection,
+        scene_renderer::SceneRenderer,
+    },
     shader_file::include_shader_file,
     storage::{
         CELL_CAPACITY, PARTICLE_BODY_RADIUS, PARTICLE_POLES_AMOUNT, PARTICLE_TYPE_AMOUNT, Storage,
@@ -53,7 +56,7 @@ impl ParticleRenderer {
                 .unwrap()
         };
 
-        let pipeline = renderer::create_scene_pipeline(
+        let pipeline = SceneRenderer::create_scene_pipeline(
             device_context,
             color_format,
             pipeline_layout,

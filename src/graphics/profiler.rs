@@ -7,7 +7,8 @@ use crate::{
     timing::{
         cpu_time_sampler::TimeSampler,
         gpu_timestamper::{
-            GpuTimestamper, GpuTimestamperLayout, GpuTimingCategory, TimestampTicket,
+            GpuTimestamper, GpuTimestamperLayout, GpuTimingCategory, TimestampPairTicket,
+            TimestampCategoryTicket,
         },
         rolling_average::RollingAverage,
         window_average::SampleWindowAverage,
@@ -16,23 +17,23 @@ use crate::{
 
 pub struct Profiler {
     frame_time_sampler: TimeSampler<SampleWindowAverage>,
-    pub scene_rendering: GpuTimingCategory<RollingAverage>,
-    pub gui_rendering: GpuTimingCategory<RollingAverage>,
+    scene_rendering: GpuTimingCategory<RollingAverage>,
+    gui_rendering: GpuTimingCategory<RollingAverage>,
 
     pub gpu_timestamper: GpuTimestamper,
 }
 
 impl Profiler {
     pub fn new(
-        mut timestamper_layout: GpuTimestamperLayout,
         device_context: &DeviceContext,
+        timestamper_layout: GpuTimestamperLayout,
+        particles_rendering_ticket: TimestampCategoryTicket,
+        gui_rendering_ticket: TimestampCategoryTicket,
     ) -> Self {
         let frame_time_sampler = TimeSampler::new(SampleWindowAverage::new());
 
-        let scene_rendering =
-            GpuTimingCategory::new(RollingAverage::new(), timestamper_layout.category_ticket());
-        let gui_rendering =
-            GpuTimingCategory::new(RollingAverage::new(), timestamper_layout.category_ticket());
+        let scene_rendering = GpuTimingCategory::new(RollingAverage::new(), particles_rendering_ticket);
+        let gui_rendering = GpuTimingCategory::new(RollingAverage::new(), gui_rendering_ticket);
 
         let gpu_timestamper = GpuTimestamper::new(timestamper_layout, device_context);
 
@@ -47,7 +48,7 @@ impl Profiler {
     pub fn record(
         &mut self,
         device: &ash::Device,
-        timestamp_ticket: TimestampTicket,
+        timestamp_ticket: TimestampPairTicket,
         app_state: &mut AppState,
     ) {
         self.gpu_timestamper.collect(device, timestamp_ticket);
@@ -62,7 +63,7 @@ impl Profiler {
         &mut self,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
-        timestamp_ticket: TimestampTicket,
+        timestamp_ticket: TimestampPairTicket,
     ) {
         self.gpu_timestamper
             .reset_slots(device, command_buffer, timestamp_ticket);

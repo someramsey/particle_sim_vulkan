@@ -6,13 +6,13 @@ use crate::{
 };
 
 #[derive(Clone, Copy)]
-pub struct TimingCategoryTicket {
+pub struct TimestampCategoryTicket {
     id: u32,
 }
 
 // tells which set of query slots belongs to a given command buffer.
 #[derive(Clone, Copy)]
-pub struct TimestampTicket {
+pub struct TimestampPairTicket {
     id: u32,
 }
 
@@ -23,11 +23,11 @@ pub struct GpuTimestamperLayout {
 }
 pub struct GpuTimingCategory<TAverage: Average> {
     pub average: TAverage,
-    pub ticket: TimingCategoryTicket,
+    pub ticket: TimestampCategoryTicket,
 }
 
 impl<T: Average> GpuTimingCategory<T> {
-    pub fn new(average: T, ticket: TimingCategoryTicket) -> Self {
+    pub fn new(average: T, ticket: TimestampCategoryTicket) -> Self {
         Self { average, ticket }
     }
 
@@ -46,16 +46,16 @@ impl GpuTimestamperLayout {
         }
     }
 
-    pub fn timestamp_ticket(&mut self) -> TimestampTicket {
-        let ticket = TimestampTicket {
+    pub fn timestamp_ticket(&mut self) -> TimestampPairTicket {
+        let ticket = TimestampPairTicket {
             id: self.ticket_count,
         };
         self.ticket_count += 1;
         ticket
     }
 
-    pub fn category_ticket(&mut self) -> TimingCategoryTicket {
-        let category = TimingCategoryTicket {
+    pub fn category_ticket(&mut self) -> TimestampCategoryTicket {
+        let category = TimestampCategoryTicket {
             id: self.category_count,
         };
         self.category_count += 1;
@@ -79,14 +79,14 @@ impl GpuTimestamperState {
         self.durations_ms.len() as u32 * 2
     }
 
-    fn slot_index_at_ticket(&self, ticket: TimestampTicket) -> u32 {
+    fn slot_index_at_ticket(&self, ticket: TimestampPairTicket) -> u32 {
         ticket.id * self.slots_per_ticket()
     }
 
     fn slot_index_at_category(
         &self,
-        ticket: TimestampTicket,
-        category: TimingCategoryTicket,
+        ticket: TimestampPairTicket,
+        category: TimestampCategoryTicket,
     ) -> u32 {
         self.slot_index_at_ticket(ticket) + category.id * 2
     }
@@ -142,8 +142,8 @@ impl GpuTimestamper {
         &self,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
-        ticket: TimestampTicket,
-        category: TimingCategoryTicket,
+        ticket: TimestampPairTicket,
+        category: TimestampCategoryTicket,
     ) {
         let Self(Some(state)) = self else {
             return;
@@ -163,8 +163,8 @@ impl GpuTimestamper {
         &self,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
-        ticket: TimestampTicket,
-        category: TimingCategoryTicket,
+        ticket: TimestampPairTicket,
+        category: TimestampCategoryTicket,
     ) {
         let Self(Some(state)) = self else {
             return;
@@ -181,7 +181,7 @@ impl GpuTimestamper {
     }
 
     //needs to be called once per CommandBuffer
-    pub fn collect(&mut self, device: &ash::Device, ticket: TimestampTicket) {
+    pub fn collect(&mut self, device: &ash::Device, ticket: TimestampPairTicket) {
         let Self(Some(state)) = self else {
             return;
         };
@@ -213,7 +213,7 @@ impl GpuTimestamper {
         &self,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
-        ticket: TimestampTicket,
+        ticket: TimestampPairTicket,
     ) {
         let Self(Some(state)) = self else {
             return;
@@ -229,7 +229,7 @@ impl GpuTimestamper {
         }
     }
 
-    pub fn retrieve(&self, category: TimingCategoryTicket) -> Option<f64> {
+    pub fn retrieve(&self, category: TimestampCategoryTicket) -> Option<f64> {
         let Self(Some(state)) = self else {
             return None;
         };

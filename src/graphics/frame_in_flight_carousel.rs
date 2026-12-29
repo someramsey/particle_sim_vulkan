@@ -4,14 +4,14 @@ use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     graphics::renderer::IN_FLIGHT_FRAME_COUNT,
-    timing::gpu_timestamper::{GpuTimestamperLayout, TimestampTicket},
+    timing::gpu_timestamper::{GpuTimestamperLayout, TimestampPairTicket},
 };
 
 pub struct FrameInFlight {
     pub command_buffer: vk::CommandBuffer,
     pub in_flight_fence: vk::Fence,
     pub image_acquired_semaphore: vk::Semaphore,
-    pub timestamp_ticket: TimestampTicket,
+    pub timestamp_ticket: TimestampPairTicket,
 }
 
 pub struct FrameInFlightCarousel {

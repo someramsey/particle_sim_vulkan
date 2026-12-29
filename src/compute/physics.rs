@@ -3,7 +3,6 @@ use std::mem::offset_of;
 use ash::vk;
 
 use crate::{
-    compute::profiler::Profiler,
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     shader_file::include_shader_file,
@@ -13,7 +12,7 @@ use crate::{
         PARTICLE_BODY_REPULSION_STRENGTH, PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE,
         PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Storage,
     },
-    timing::gpu_timestamper::TimestampTicket,
+    timing::gpu_timestamper::{GpuTimestamper, TimestampPairTicket, TimestampCategoryTicket},
     vulkan_context::VulkanContext,
 };
 
@@ -52,10 +51,15 @@ const SPECIALIZATION_MAP: [vk::SpecializationMapEntry; 1] = [vk::SpecializationM
 pub struct Physics {
     pub pipeline: vk::Pipeline,
     pub pipeline_layout: vk::PipelineLayout,
+    timing_category: TimestampCategoryTicket,
 }
 
 impl Physics {
-    pub fn new(device_context: &DeviceContext, storage: &Storage) -> Self {
+    pub fn new(
+        device_context: &DeviceContext,
+        storage: &Storage,
+        timing_category: TimestampCategoryTicket,
+    ) -> Self {
         let device = &device_context.logical_device;
 
         let set_layouts = [storage.fixed_layout, storage.ping_pong_layout];
@@ -112,6 +116,7 @@ impl Physics {
         Self {
             pipeline,
             pipeline_layout,
+            timing_category,
         }
     }
 
@@ -119,8 +124,8 @@ impl Physics {
         &self,
         device_context: &DeviceContext,
         command_buffer: vk::CommandBuffer,
-        profiler: &mut Profiler,
-        timestamp_ticket: TimestampTicket,
+        timestamper: &mut GpuTimestamper,
+        timestamp_ticket: TimestampPairTicket,
         fixed_set: vk::DescriptorSet,
         ping_pong_set: vk::DescriptorSet,
     ) {
@@ -155,11 +160,11 @@ impl Physics {
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
 
         unsafe {
-            profiler.gpu_timestamper.timestamp_begin(
+            timestamper.timestamp_begin(
                 device,
                 command_buffer,
                 timestamp_ticket,
-                profiler.physics_category.ticket,
+                self.timing_category,
             );
 
             device.cmd_bind_pipeline(
@@ -187,11 +192,11 @@ impl Physics {
 
             device.cmd_dispatch(command_buffer, GRID_CELLS * GRID_CELLS, 1, 1);
 
-            profiler.gpu_timestamper.timestamp_end(
+            timestamper.timestamp_end(
                 device,
                 command_buffer,
                 timestamp_ticket,
-                profiler.physics_category.ticket,
+                self.timing_category,
             );
         }
     }

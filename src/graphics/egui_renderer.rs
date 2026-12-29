@@ -1,12 +1,12 @@
+use ash::vk;
 use std::{collections::VecDeque, sync::Arc};
 
 use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    graphics::{profiler::Profiler, renderer::IN_FLIGHT_FRAME_COUNT},
-    timing::gpu_timestamper::TimestampTicket,
+    graphics::renderer::IN_FLIGHT_FRAME_COUNT,
+    timing::gpu_timestamper::{GpuTimestamper, TimestampPairTicket, TimestampCategoryTicket},
 };
-use ash::vk;
 
 struct EguiFrame {
     primitives: Vec<egui::ClippedPrimitive>,
@@ -23,6 +23,7 @@ pub struct EguiRenderer {
     retired_frees: Vec<egui::TextureId>,
 
     frame: Option<EguiFrame>,
+    timing_category: TimestampCategoryTicket,
 }
 
 impl EguiRenderer {
@@ -30,6 +31,7 @@ impl EguiRenderer {
         device_context: &DeviceContext,
         allocator: Arc<vk_mem::Allocator>,
         color_format: vk::Format,
+        timing_category: TimestampCategoryTicket,
     ) -> Self {
         let egui_renderer = egui_ash_renderer::Renderer::with_vk_mem_allocator(
             allocator,
@@ -64,6 +66,7 @@ impl EguiRenderer {
             held_frees: Vec::new(),
             retired_frees: Vec::new(),
             frame: None,
+            timing_category,
         }
     }
 
@@ -105,15 +108,15 @@ impl EguiRenderer {
         image_view: vk::ImageView,
         render_area: vk::Rect2D,
         extent: vk::Extent2D,
-        profiler: &Profiler,
-        timestamp_ticket: TimestampTicket,
+        timestamper: &GpuTimestamper,
+        timestamp_ticket: TimestampPairTicket,
     ) {
         if let Some(frame) = &self.frame {
-            profiler.gpu_timestamper.timestamp_begin(
+            timestamper.timestamp_begin(
                 device,
                 command_buffer,
                 timestamp_ticket,
-                profiler.gui_rendering.ticket,
+                self.timing_category,
             );
 
             unsafe {
@@ -142,11 +145,11 @@ impl EguiRenderer {
 
             unsafe { device.cmd_end_rendering(command_buffer) };
 
-            profiler.gpu_timestamper.timestamp_end(
+            timestamper.timestamp_end(
                 device,
                 command_buffer,
                 timestamp_ticket,
-                profiler.gui_rendering.ticket,
+                self.timing_category,
             );
         }
     }

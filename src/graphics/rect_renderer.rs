@@ -4,7 +4,7 @@ use glam::{Vec2, Vec3};
 use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    graphics::renderer::{self, CameraProjection},
+    graphics::{renderer::CameraProjection, scene_renderer::SceneRenderer},
     shader_file::include_shader_file,
 };
 
@@ -40,7 +40,7 @@ impl RectRenderer {
                 .unwrap()
         };
 
-        let pipeline = renderer::create_scene_pipeline(
+        let pipeline = SceneRenderer::create_scene_pipeline(
             device_context,
             color_format,
             pipeline_layout,

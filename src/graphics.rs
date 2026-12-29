@@ -7,3 +7,4 @@ mod profiler;
 mod rect_renderer;
 pub mod renderer;
 mod swapchain_context;
+mod scene_renderer;

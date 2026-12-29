@@ -7,18 +7,17 @@ use crate::{
     device_destructible::DeviceDestructible,
     graphics::{
         egui_renderer::EguiRenderer, frame_in_flight_carousel::FrameInFlightCarousel,
-        particle_renderer::ParticleRenderer, presenter::Presenter, profiler::Profiler,
-        rect_renderer::RectRenderer, swapchain_context::SwapchainImageHandle,
+        presenter::Presenter, profiler::Profiler, scene_renderer::SceneRenderer,
+        swapchain_context::SwapchainImageHandle,
     },
-    storage::{GRID_WIDTH, PARTICLE_BODY_RADIUS, Storage},
-    timing::gpu_timestamper::{GpuTimestamperLayout, TimestampTicket},
+    storage::Storage,
+    timing::gpu_timestamper::GpuTimestamperLayout,
     vulkan_context::VulkanContext,
 };
 use ash::{khr, vk};
-use glam::{UVec2, Vec2, Vec3};
+use glam::{UVec2, Vec2};
 use vk_mem::Allocator;
 
-pub const CLEAR_COLOR: [f32; 4] = [0.07, 0.07, 0.07, 1.0];
 pub const IN_FLIGHT_FRAME_COUNT: usize = 3;
 
 pub const COLOR_RANGE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
@@ -37,102 +36,19 @@ pub struct CameraProjection {
 }
 
 impl CameraProjection {
-    pub fn new(position: Vec2, world_to_clip_scale: Vec2) -> Self {
+    pub fn new(camera: &Camera, aspect_ratio: f32) -> Self {
         Self {
-            position,
-            world_to_clip_scale,
+            position: camera.position,
+            world_to_clip_scale: camera.world_to_clip_scale(aspect_ratio),
         }
     }
-}
-
-pub fn create_scene_pipeline(
-    device_context: &DeviceContext,
-    color_format: vk::Format,
-    pipeline_layout: vk::PipelineLayout,
-    vertex_shader_bytes: &[u8],
-    fragment_shader_bytes: &[u8],
-) -> vk::Pipeline {
-    let vert_module =
-        VulkanContext::create_shader_module(&device_context.logical_device, vertex_shader_bytes)
-            .unwrap();
-    let frag_module =
-        VulkanContext::create_shader_module(&device_context.logical_device, fragment_shader_bytes)
-            .unwrap();
-
-    let stages = [
-        vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::VERTEX)
-            .module(vert_module)
-            .name(c"main"),
-        vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::FRAGMENT)
-            .module(frag_module)
-            .name(c"main"),
-    ];
-
-    let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
-    let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-        .topology(vk::PrimitiveTopology::TRIANGLE_STRIP);
-
-    let viewport = vk::PipelineViewportStateCreateInfo::default()
-        .viewport_count(1)
-        .scissor_count(1);
-    let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-    let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
-
-    let rasterization = vk::PipelineRasterizationStateCreateInfo::default()
-        .polygon_mode(vk::PolygonMode::FILL)
-        .cull_mode(vk::CullModeFlags::NONE)
-        .front_face(vk::FrontFace::CLOCKWISE)
-        .line_width(1.0);
-
-    let multisample = vk::PipelineMultisampleStateCreateInfo::default()
-        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-
-    let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
-        .blend_enable(false)
-        .color_write_mask(vk::ColorComponentFlags::RGBA)];
-    let color_blend =
-        vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
-
-    let color_formats = [color_format];
-    let mut rendering_info =
-        vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&color_formats);
-
-    let create_info = vk::GraphicsPipelineCreateInfo::default()
-        .layout(pipeline_layout)
-        .stages(&stages)
-        .vertex_input_state(&vertex_input)
-        .input_assembly_state(&input_assembly)
-        .viewport_state(&viewport)
-        .rasterization_state(&rasterization)
-        .multisample_state(&multisample)
-        .color_blend_state(&color_blend)
-        .dynamic_state(&dynamic)
-        .push_next(&mut rendering_info);
-
-    let pipeline =
-        VulkanContext::create_graphics_pipeline(&device_context.logical_device, create_info)
-            .unwrap();
-
-    unsafe {
-        device_context
-            .logical_device
-            .destroy_shader_module(vert_module, None);
-        device_context
-            .logical_device
-            .destroy_shader_module(frag_module, None);
-    }
-
-    pipeline
 }
 
 pub struct Renderer {
     pub presenter: Presenter,
     frame_in_flight_carousel: Cell<FrameInFlightCarousel>,
 
-    particle_renderer: ParticleRenderer,
-    rect_renderer: RectRenderer,
+    scene_renderer: SceneRenderer,
     pub egui_renderer: EguiRenderer,
 
     profiler: Profiler,
@@ -148,7 +64,7 @@ impl Renderer {
         allocator: Arc<Allocator>,
         window_size: UVec2,
     ) -> Self {
-        let mut profiler_layout = GpuTimestamperLayout::new();
+        let mut gpu_timestamper_layout = GpuTimestamperLayout::new();
 
         let presenter = Presenter::new(
             instance,
@@ -159,21 +75,35 @@ impl Renderer {
         );
 
         let frame_in_flight_carousel =
-            FrameInFlightCarousel::new(&device_context, &mut profiler_layout);
+            FrameInFlightCarousel::new(&device_context, &mut gpu_timestamper_layout);
 
-        let particle_renderer =
-            ParticleRenderer::new(device_context, storage, presenter.surface_format.format);
-        let rect_renderer = RectRenderer::new(device_context, presenter.surface_format.format);
-        let egui_renderer =
-            EguiRenderer::new(device_context, allocator, presenter.surface_format.format);
+        let scene_rendering_timing_category = gpu_timestamper_layout.category_ticket();
+        let scene_renderer = SceneRenderer::new(
+            device_context,
+            storage,
+            presenter.surface_format.format,
+            scene_rendering_timing_category,
+        );
 
-        let profiler = Profiler::new(profiler_layout, device_context);
+        let gui_rendering_timing_category = gpu_timestamper_layout.category_ticket();
+        let egui_renderer = EguiRenderer::new(
+            device_context,
+            allocator,
+            presenter.surface_format.format,
+            gui_rendering_timing_category,
+        );
+
+        let profiler = Profiler::new(
+            device_context,
+            gpu_timestamper_layout,
+            scene_rendering_timing_category,
+            gui_rendering_timing_category,
+        );
 
         Renderer {
             presenter,
             frame_in_flight_carousel: Cell::new(frame_in_flight_carousel),
-            particle_renderer,
-            rect_renderer,
+            scene_renderer,
             egui_renderer,
             profiler,
         }
@@ -254,88 +184,6 @@ impl Renderer {
         );
     }
 
-    fn render_scene(
-        rect_renderer: &RectRenderer,
-        particle_renderer: &ParticleRenderer,
-        camera_projection: CameraProjection,
-        device: &ash::Device,
-        command_buffer: vk::CommandBuffer,
-        swapchain_image_slot: &SwapchainImageHandle,
-        render_area: vk::Rect2D,
-        particle_set: vk::DescriptorSet,
-        fixed_set: vk::DescriptorSet,
-        profiler: &Profiler,
-        timestamp_ticket: TimestampTicket,
-    ) {
-        profiler.gpu_timestamper.timestamp_begin(
-            device,
-            command_buffer,
-            timestamp_ticket,
-            profiler.scene_rendering.ticket,
-        );
-
-        let color_attachments = [vk::RenderingAttachmentInfo::default()
-            .image_view(swapchain_image_slot.image_view)
-            .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-            .load_op(vk::AttachmentLoadOp::CLEAR)
-            .clear_value(vk::ClearValue {
-                color: vk::ClearColorValue {
-                    float32: CLEAR_COLOR,
-                },
-            })
-            .store_op(vk::AttachmentStoreOp::STORE)];
-
-        unsafe {
-            device.cmd_begin_rendering(
-                command_buffer,
-                &vk::RenderingInfo::default()
-                    .render_area(render_area)
-                    .layer_count(1)
-                    .color_attachments(&color_attachments),
-            );
-        }
-
-        let min = Vec2::new(0.0, 0.0);
-        let max = Vec2::new(GRID_WIDTH, GRID_WIDTH);
-
-        let pad = Vec2::new(PARTICLE_BODY_RADIUS, PARTICLE_BODY_RADIUS);
-
-        rect_renderer.record(
-            device,
-            camera_projection,
-            command_buffer,
-            min - pad,
-            max + pad,
-            Vec3::new(0.13, 0.13, 0.13),
-        );
-
-        rect_renderer.record(
-            device,
-            camera_projection,
-            command_buffer,
-            min,
-            max,
-            Vec3::new(0.1, 0.1, 0.1),
-        );
-
-        particle_renderer.record(
-            device,
-            camera_projection,
-            command_buffer,
-            particle_set,
-            fixed_set,
-        );
-
-        unsafe { device.cmd_end_rendering(command_buffer) };
-
-        profiler.gpu_timestamper.timestamp_end(
-            device,
-            command_buffer,
-            timestamp_ticket,
-            profiler.scene_rendering.ticket,
-        );
-    }
-
     fn submit_and_present(
         device_context: &DeviceContext,
         presenter: &mut Presenter,
@@ -404,12 +252,8 @@ impl Renderer {
             return;
         };
 
-        let camera_projection = CameraProjection::new(
-            app_state.camera.position,
-            app_state
-                .camera
-                .world_to_clip_scale(self.presenter.aspect_ratio()),
-        );
+        let camera_projection =
+            CameraProjection::new(&app_state.camera, self.presenter.aspect_ratio());
 
         unsafe {
             device
@@ -445,17 +289,15 @@ impl Renderer {
             device.cmd_set_scissor(frame.command_buffer, 0, &[render_area]);
         }
 
-        Self::render_scene(
-            &self.rect_renderer,
-            &self.particle_renderer,
-            camera_projection,
+        self.scene_renderer.record(
             device,
             frame.command_buffer,
             &swapchain_image_slot,
+            camera_projection,
             render_area,
             particle_set,
             fixed_set,
-            &mut self.profiler,
+            &mut self.profiler.gpu_timestamper,
             frame.timestamp_ticket,
         );
 
@@ -471,7 +313,7 @@ impl Renderer {
             swapchain_image_slot.image_view,
             render_area,
             self.presenter.swapchain_context.extent,
-            &self.profiler,
+            &self.profiler.gpu_timestamper,
             frame.timestamp_ticket,
         );
 
@@ -514,8 +356,7 @@ impl DeviceDestructible for Renderer {
             self.profiler.destroy(device);
             self.presenter.destroy(device);
             self.frame_in_flight_carousel.into_inner().destroy(device);
-            self.particle_renderer.destroy(device);
-            self.rect_renderer.destroy(device);
+            self.scene_renderer.destroy(device);
             self.egui_renderer.destroy(device);
         }
     }
