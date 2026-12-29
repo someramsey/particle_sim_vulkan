@@ -31,6 +31,14 @@ pub enum ToolSelection {
     Attract,
 }
 
+#[derive(Clone, Copy)]
+pub enum TimeFlow {
+    Paused,
+    Running,
+    Step,
+}
+
+#[derive(Clone)]
 pub struct TimingStats {
     pub render_target_fps: f64,
     pub simulation_target_fps: f64,
@@ -59,10 +67,11 @@ impl TimingStats {
 
 pub struct AppState {
     pub camera: Camera,
-    pub running: bool,
+    pub time_flow: TimeFlow,
+
     pub panning: bool,
     pub using_tool: bool,
-    pub do_step: bool,
+
     pub mouse_position: Vec2,
     pub minimized: bool,
 
@@ -80,12 +89,12 @@ impl AppState {
             mouse_position: Vec2::ZERO,
             panning: false,
             using_tool: false,
-            running: false,
+            time_flow: TimeFlow::Paused,
             minimized: false,
             tool_selection: ToolSelection::None,
             tool_strength: 10.0,
             tool_size: 20.0,
-            do_step: false,
+
             tool_position: Vec2::ZERO,
             camera: Camera::new(),
             timing_stats: TimingStats::new(),
@@ -280,18 +289,15 @@ impl App {
         self.state.camera.pan(before - after);
     }
 
-    fn update_simulation(&mut self) {
-        if self.state.running || self.state.do_step {
-            if self.state.using_tool {
-                self.state.tool_position = self
-                    .renderer
-                    .screen_to_world(self.state.mouse_position, &self.state.camera);
-            }
-
-            self.processor
-                .step(&self.device_context, &self.storage, &mut self.state);
-            self.state.do_step = false;
+    fn step_simulation(&mut self) {
+        if self.state.using_tool {
+            self.state.tool_position = self
+                .renderer
+                .screen_to_world(self.state.mouse_position, &self.state.camera);
         }
+
+        self.processor
+            .step(&self.device_context, &self.storage, &mut self.state);
     }
 
     fn update_render(&mut self) {
@@ -315,7 +321,14 @@ impl App {
             .simulation_ticker
             .is_due(self.state.timing_stats.simulation_target_fps)
         {
-            self.update_simulation();
+            match self.state.time_flow {
+                TimeFlow::Running => self.step_simulation(),
+                TimeFlow::Step => {
+                    self.step_simulation();
+                    self.state.time_flow = TimeFlow::Paused;
+                }
+                _ => {}
+            }
         }
 
         if !self.state.minimized
