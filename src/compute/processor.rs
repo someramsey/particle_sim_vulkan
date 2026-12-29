@@ -2,11 +2,11 @@ use ash::vk;
 
 use crate::{
     app::{AppState, ToolSelection},
-    compute::{force_tool::ForceTool, physics::Physics},
+    compute::{force_tool::ForceTool, physics::Physics, profiler::Profiler},
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     storage::{GRID_WIDTH, Storage},
-    timing::gpu_profiler::{GpuProfiler, GpuProfilerLayout, TimestampTicket},
+    timing::gpu_timestamper::{GpuTimestamperLayout, TimestampTicket},
     vulkan_context::VulkanContext,
 };
 
@@ -28,12 +28,11 @@ impl Direction {
 pub struct Processor {
     command_pool: vk::CommandPool,
     command_buffer: vk::CommandBuffer,
+    timestamp_ticket: TimestampTicket,
     is_done_fence: vk::Fence,
 
     step_in_flight: bool,
-
-    profiler: GpuProfiler,
-    timestamp_ticket: TimestampTicket,
+    profiler: Profiler,
 
     pub direction: Direction,
 
@@ -78,13 +77,13 @@ impl Processor {
                 .unwrap()
         };
 
-        let mut time_recorder_layout = GpuProfilerLayout::new();
-        let timestamp_ticket = time_recorder_layout.create_timestamp_ticket();
+        let mut gpu_timestamper_layout = GpuTimestamperLayout::new();
+        let timestamp_ticket = gpu_timestamper_layout.timestamp_ticket();
 
-        let physics = Physics::new(device_context, &mut time_recorder_layout, storage);
+        let physics = Physics::new(device_context, storage);
         let force_tool = ForceTool::new(device_context, storage);
 
-        let profiler = GpuProfiler::new(time_recorder_layout, device_context);
+        let profiler = Profiler::new(gpu_timestamper_layout, device_context);
 
         Processor {
             command_pool,
@@ -110,6 +109,7 @@ impl Processor {
 
         unsafe {
             let is_done = device.get_fence_status(self.is_done_fence).unwrap();
+
             if is_done {
                 device.reset_fences(&[self.is_done_fence]).unwrap();
             } else {
@@ -121,6 +121,9 @@ impl Processor {
             self.direction = self.direction.invert();
         }
 
+        self.profiler
+            .record(device, self.timestamp_ticket, app_state);
+
         unsafe {
             let info = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
@@ -130,10 +133,7 @@ impl Processor {
                 .unwrap();
             {
                 self.profiler
-                    .collect(device, self.command_buffer, self.timestamp_ticket);
-
-                app_state.timing_stats.physics_ms =
-                    self.profiler.average(self.physics.timing_category);
+                    .reset_timestamper(device, self.command_buffer, self.timestamp_ticket);
 
                 let (source_group, target_group) = match self.direction {
                     Direction::Forward => (&storage.group_a, &storage.group_b),

@@ -1,8 +1,10 @@
 use std::{collections::VecDeque, sync::Arc};
 
 use crate::{
-    device_context::DeviceContext, device_destructible::DeviceDestructible,
-    graphics::renderer::IN_FLIGHT_FRAME_COUNT,
+    device_context::DeviceContext,
+    device_destructible::DeviceDestructible,
+    graphics::{profiler::Profiler, renderer::IN_FLIGHT_FRAME_COUNT},
+    timing::gpu_timestamper::TimestampTicket,
 };
 use ash::vk;
 
@@ -103,20 +105,31 @@ impl EguiRenderer {
         image_view: vk::ImageView,
         render_area: vk::Rect2D,
         extent: vk::Extent2D,
+        profiler: &Profiler,
+        timestamp_ticket: TimestampTicket,
     ) {
         if let Some(frame) = &self.frame {
-            let color_attachments = [vk::RenderingAttachmentInfo::default()
-                .image_view(image_view)
-                .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                .load_op(vk::AttachmentLoadOp::LOAD)
-                .store_op(vk::AttachmentStoreOp::STORE)];
+            profiler.gpu_timestamper.timestamp_begin(
+                device,
+                command_buffer,
+                timestamp_ticket,
+                profiler.gui_rendering.ticket,
+            );
 
-            let rendering_info = vk::RenderingInfo::default()
-                .render_area(render_area)
-                .layer_count(1)
-                .color_attachments(&color_attachments);
+            unsafe {
+                let color_attachments = [vk::RenderingAttachmentInfo::default()
+                    .image_view(image_view)
+                    .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .load_op(vk::AttachmentLoadOp::LOAD)
+                    .store_op(vk::AttachmentStoreOp::STORE)];
 
-            unsafe { device.cmd_begin_rendering(command_buffer, &rendering_info) };
+                let rendering_info = vk::RenderingInfo::default()
+                    .render_area(render_area)
+                    .layer_count(1)
+                    .color_attachments(&color_attachments);
+
+                device.cmd_begin_rendering(command_buffer, &rendering_info)
+            };
 
             self.egui_renderer
                 .cmd_draw(
@@ -128,6 +141,13 @@ impl EguiRenderer {
                 .expect("Failed to record egui draw");
 
             unsafe { device.cmd_end_rendering(command_buffer) };
+
+            profiler.gpu_timestamper.timestamp_end(
+                device,
+                command_buffer,
+                timestamp_ticket,
+                profiler.gui_rendering.ticket,
+            );
         }
     }
 }

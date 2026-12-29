@@ -3,6 +3,7 @@ use std::mem::offset_of;
 use ash::vk;
 
 use crate::{
+    compute::profiler::Profiler,
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     shader_file::include_shader_file,
@@ -12,9 +13,7 @@ use crate::{
         PARTICLE_BODY_REPULSION_STRENGTH, PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE,
         PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Storage,
     },
-    timing::gpu_profiler::{
-        GpuProfiler, GpuProfilerLayout, TimestampTicket, TimingCategoryTicket,
-    },
+    timing::gpu_timestamper::TimestampTicket,
     vulkan_context::VulkanContext,
 };
 
@@ -53,15 +52,10 @@ const SPECIALIZATION_MAP: [vk::SpecializationMapEntry; 1] = [vk::SpecializationM
 pub struct Physics {
     pub pipeline: vk::Pipeline,
     pub pipeline_layout: vk::PipelineLayout,
-    pub timing_category: TimingCategoryTicket,
 }
 
 impl Physics {
-    pub fn new(
-        device_context: &DeviceContext,
-        time_recorder_layout: &mut GpuProfilerLayout,
-        storage: &Storage,
-    ) -> Self {
+    pub fn new(device_context: &DeviceContext, storage: &Storage) -> Self {
         let device = &device_context.logical_device;
 
         let set_layouts = [storage.fixed_layout, storage.ping_pong_layout];
@@ -115,12 +109,9 @@ impl Physics {
             device.destroy_shader_module(module, None);
         }
 
-        let timing_category = time_recorder_layout.create_timing_category_ticket();
-
         Self {
             pipeline,
             pipeline_layout,
-            timing_category,
         }
     }
 
@@ -128,7 +119,7 @@ impl Physics {
         &self,
         device_context: &DeviceContext,
         command_buffer: vk::CommandBuffer,
-        time_recorder: &mut GpuProfiler,
+        profiler: &mut Profiler,
         timestamp_ticket: TimestampTicket,
         fixed_set: vk::DescriptorSet,
         ping_pong_set: vk::DescriptorSet,
@@ -164,11 +155,11 @@ impl Physics {
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
 
         unsafe {
-            time_recorder.record_begin(
+            profiler.gpu_timestamper.timestamp_begin(
                 device,
                 command_buffer,
                 timestamp_ticket,
-                self.timing_category,
+                profiler.physics_category.ticket,
             );
 
             device.cmd_bind_pipeline(
@@ -196,11 +187,11 @@ impl Physics {
 
             device.cmd_dispatch(command_buffer, GRID_CELLS * GRID_CELLS, 1, 1);
 
-            time_recorder.record_end(
+            profiler.gpu_timestamper.timestamp_end(
                 device,
                 command_buffer,
                 timestamp_ticket,
-                self.timing_category,
+                profiler.physics_category.ticket,
             );
         }
     }

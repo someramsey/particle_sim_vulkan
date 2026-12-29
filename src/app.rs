@@ -21,7 +21,7 @@ use crate::{
     vulkan_context::VulkanContext,
 };
 
-const SIMULATION_FPS: f64 = 90.0;
+const SIMULATION_FPS: f64 = 480.0;
 const RENDER_FPS: f64 = 120.0;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -35,8 +35,12 @@ pub struct TimingStats {
     pub render_target_fps: f64,
     pub simulation_target_fps: f64,
 
+    pub compute_interval_ms: Option<f64>,
     pub physics_ms: Option<f64>,
+
+    pub render_interval_ms: Option<f64>,
     pub scene_render_ms: Option<f64>,
+    pub gui_render_ms: Option<f64>,
 }
 
 impl TimingStats {
@@ -44,8 +48,11 @@ impl TimingStats {
         Self {
             render_target_fps: RENDER_FPS,
             simulation_target_fps: SIMULATION_FPS,
+            compute_interval_ms: None,
             physics_ms: None,
+            render_interval_ms: None,
             scene_render_ms: None,
+            gui_render_ms: None,
         }
     }
 }

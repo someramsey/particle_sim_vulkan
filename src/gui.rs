@@ -117,8 +117,36 @@ impl Gui {
                     )
                 };
 
-                ui.label(format_time("Physics time", app_state.timing_stats.physics_ms));
-                ui.label(format_time("Scene render time", app_state.timing_stats.scene_render_ms));
+                let format_interval = |label: &str, ms: Option<f64>| {
+                    let time = format_time(label, ms);
+
+                    match ms {
+                        Some(ms) => format!("{time} ({:.0} FPS)", 1000.0 / ms),
+                        None => time,
+                    }
+                };
+
+                ui.label(format_interval(
+                    "Compute interval",
+                    app_state.timing_stats.compute_interval_ms,
+                ));
+                ui.label(format_time(
+                    "Physics time",
+                    app_state.timing_stats.physics_ms,
+                ));
+
+                ui.label(format_interval(
+                    "Render interval",
+                    app_state.timing_stats.render_interval_ms,
+                ));
+                ui.label(format_time(
+                    "Scene render",
+                    app_state.timing_stats.scene_render_ms,
+                ));
+                ui.label(format_time(
+                    "Gui render",
+                    app_state.timing_stats.gui_render_ms,
+                ));
             });
     }
 

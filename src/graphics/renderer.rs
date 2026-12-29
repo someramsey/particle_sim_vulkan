@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc};
 
 use crate::{
     app::AppState,
@@ -7,11 +7,11 @@ use crate::{
     device_destructible::DeviceDestructible,
     graphics::{
         egui_renderer::EguiRenderer, frame_in_flight_carousel::FrameInFlightCarousel,
-        particle_renderer::ParticleRenderer, presenter::Presenter, rect_renderer::RectRenderer,
-        swapchain_context::SwapchainImageHandle,
+        particle_renderer::ParticleRenderer, presenter::Presenter, profiler::Profiler,
+        rect_renderer::RectRenderer, swapchain_context::SwapchainImageHandle,
     },
     storage::{GRID_WIDTH, PARTICLE_BODY_RADIUS, Storage},
-    timing::gpu_profiler::{GpuProfiler, GpuProfilerLayout, TimestampTicket, TimingCategoryTicket},
+    timing::gpu_timestamper::{GpuTimestamperLayout, TimestampTicket},
     vulkan_context::VulkanContext,
 };
 use ash::{khr, vk};
@@ -129,15 +129,13 @@ pub fn create_scene_pipeline(
 
 pub struct Renderer {
     pub presenter: Presenter,
-    frame_in_flight_carousel: FrameInFlightCarousel,
+    frame_in_flight_carousel: Cell<FrameInFlightCarousel>,
 
     particle_renderer: ParticleRenderer,
     rect_renderer: RectRenderer,
     pub egui_renderer: EguiRenderer,
 
-    profiler: GpuProfiler,
-
-    scene_rendering_timing_category: TimingCategoryTicket,
+    profiler: Profiler,
 }
 
 impl Renderer {
@@ -150,7 +148,7 @@ impl Renderer {
         allocator: Arc<Allocator>,
         window_size: UVec2,
     ) -> Self {
-        let mut time_recorder_layout = GpuProfilerLayout::new();
+        let mut profiler_layout = GpuTimestamperLayout::new();
 
         let presenter = Presenter::new(
             instance,
@@ -161,7 +159,7 @@ impl Renderer {
         );
 
         let frame_in_flight_carousel =
-            FrameInFlightCarousel::new(&device_context, &mut time_recorder_layout);
+            FrameInFlightCarousel::new(&device_context, &mut profiler_layout);
 
         let particle_renderer =
             ParticleRenderer::new(device_context, storage, presenter.surface_format.format);
@@ -169,17 +167,15 @@ impl Renderer {
         let egui_renderer =
             EguiRenderer::new(device_context, allocator, presenter.surface_format.format);
 
-        let scene_rendering_timing_category = time_recorder_layout.create_timing_category_ticket();
-        let profiler = GpuProfiler::new(time_recorder_layout, device_context);
+        let profiler = Profiler::new(profiler_layout, device_context);
 
         Renderer {
             presenter,
-            frame_in_flight_carousel,
-            profiler,
+            frame_in_flight_carousel: Cell::new(frame_in_flight_carousel),
             particle_renderer,
             rect_renderer,
             egui_renderer,
-            scene_rendering_timing_category,
+            profiler,
         }
     }
 
@@ -259,24 +255,23 @@ impl Renderer {
     }
 
     fn render_scene(
-        time_recorder: &GpuProfiler,
-        scene_rendering_timing_category: TimingCategoryTicket,
         rect_renderer: &RectRenderer,
         particle_renderer: &ParticleRenderer,
         camera_projection: CameraProjection,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
-        timestamp_ticket: TimestampTicket,
         swapchain_image_slot: &SwapchainImageHandle,
         render_area: vk::Rect2D,
         particle_set: vk::DescriptorSet,
         fixed_set: vk::DescriptorSet,
+        profiler: &Profiler,
+        timestamp_ticket: TimestampTicket,
     ) {
-        time_recorder.record_begin(
+        profiler.gpu_timestamper.timestamp_begin(
             device,
             command_buffer,
             timestamp_ticket,
-            scene_rendering_timing_category,
+            profiler.scene_rendering.ticket,
         );
 
         let color_attachments = [vk::RenderingAttachmentInfo::default()
@@ -333,11 +328,11 @@ impl Renderer {
 
         unsafe { device.cmd_end_rendering(command_buffer) };
 
-        time_recorder.record_end(
+        profiler.gpu_timestamper.timestamp_end(
             device,
             command_buffer,
             timestamp_ticket,
-            scene_rendering_timing_category,
+            profiler.scene_rendering.ticket,
         );
     }
 
@@ -389,7 +384,7 @@ impl Renderer {
     ) {
         let device = &device_context.logical_device;
 
-        let frame = self.frame_in_flight_carousel.next_frame();
+        let frame = self.frame_in_flight_carousel.get_mut().next_frame();
 
         unsafe {
             device
@@ -399,8 +394,8 @@ impl Renderer {
 
         self.egui_renderer.sync_egui_textures(device_context.queue);
 
-        app_state.timing_stats.scene_render_ms =
-            self.profiler.average(self.scene_rendering_timing_category);
+        self.profiler
+            .record(device, frame.timestamp_ticket, app_state);
 
         let Some(swapchain_image_slot) = (unsafe {
             self.presenter
@@ -427,7 +422,7 @@ impl Renderer {
         }
 
         self.profiler
-            .collect(device, frame.command_buffer, frame.timestamp_ticket);
+            .reset_timestamper(device, frame.command_buffer, frame.timestamp_ticket);
 
         Self::transition_to_attachment(
             device_context,
@@ -451,18 +446,17 @@ impl Renderer {
         }
 
         Self::render_scene(
-            &self.profiler,
-            self.scene_rendering_timing_category,
             &self.rect_renderer,
             &self.particle_renderer,
             camera_projection,
             device,
             frame.command_buffer,
-            frame.timestamp_ticket,
             &swapchain_image_slot,
             render_area,
             particle_set,
             fixed_set,
+            &mut self.profiler,
+            frame.timestamp_ticket,
         );
 
         Self::barrier_scene_to_egui(
@@ -477,6 +471,8 @@ impl Renderer {
             swapchain_image_slot.image_view,
             render_area,
             self.presenter.swapchain_context.extent,
+            &self.profiler,
+            frame.timestamp_ticket,
         );
 
         Self::transition_to_present(
@@ -517,7 +513,7 @@ impl DeviceDestructible for Renderer {
         unsafe {
             self.profiler.destroy(device);
             self.presenter.destroy(device);
-            self.frame_in_flight_carousel.destroy(device);
+            self.frame_in_flight_carousel.into_inner().destroy(device);
             self.particle_renderer.destroy(device);
             self.rect_renderer.destroy(device);
             self.egui_renderer.destroy(device);
