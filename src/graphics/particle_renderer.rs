@@ -3,13 +3,10 @@ use ash::vk;
 use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    graphics::{
-        renderer::CameraProjection,
-        scene_renderer::SceneRenderer,
-    },
+    graphics::{renderer::CameraProjection, scene_renderer::SceneRenderer},
     shader_file::include_shader_file,
     storage::{
-        CELL_CAPACITY, PARTICLE_BODY_RADIUS, PARTICLE_POLES_AMOUNT, PARTICLE_TYPE_AMOUNT, Storage,
+        Storage, CELL_CAPACITY, PARTICLE_BODY_RADIUS, PARTICLE_POLES_AMOUNT, PARTICLE_TYPE_AMOUNT,
         TOTAL_CAPACITY,
     },
 };
@@ -53,7 +50,7 @@ impl ParticleRenderer {
                         .push_constant_ranges(&push_ranges),
                     None,
                 )
-                .unwrap()
+                .expect("failed to create the particle renderer pipeline layout")
         };
 
         let pipeline = SceneRenderer::create_scene_pipeline(

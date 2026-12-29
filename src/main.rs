@@ -69,7 +69,9 @@ impl ApplicationHandler for Runner {
 fn main() {
     let mut runner = Runner::Uninitialized;
 
-    let event_loop = EventLoop::new().unwrap();
+    let event_loop = EventLoop::new().expect("failed to create the window event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
-    event_loop.run_app(&mut runner).unwrap();
+    event_loop
+        .run_app(&mut runner)
+        .expect("window event loop terminated with an error");
 }

@@ -4,7 +4,11 @@ use ash::vk;
 use glam::Vec2;
 
 use crate::{
-    device_context::DeviceContext, device_destructible::DeviceDestructible, shader_file::include_shader_file, storage::{CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, SIM_DELTATIME, Storage}, vulkan_context::VulkanContext,
+    device_context::DeviceContext,
+    device_destructible::DeviceDestructible,
+    shader_file::include_shader_file,
+    storage::{Storage, CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, SIM_DELTATIME},
+    vulkan_context::VulkanContext,
 };
 
 #[repr(C)]
@@ -58,14 +62,14 @@ impl ForceTool {
                         .push_constant_ranges(&push_ranges),
                     None,
                 )
-                .unwrap()
+                .expect("failed to create the force tool pipeline layout")
         };
 
         let module = VulkanContext::create_shader_module(
             device,
             include_shader_file!("compute.force_tool.comp.spv"),
         )
-        .unwrap();
+        .expect("failed to create the force tool shader module");
 
         let specialization_constants = SpecializationConstants {
             cell_capacity: CELL_CAPACITY,
@@ -88,7 +92,7 @@ impl ForceTool {
         let pipeline = unsafe {
             device
                 .create_compute_pipelines(vk::PipelineCache::null(), &[info], None)
-                .unwrap()[0]
+                .expect("failed to create the force tool compute pipeline")[0]
         };
 
         unsafe {

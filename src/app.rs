@@ -115,8 +115,14 @@ pub struct App {
 impl App {
     pub fn new(window: Window) -> Self {
         let window = Rc::new(window);
-        let display_handle = window.display_handle().unwrap().as_raw();
-        let window_handle = window.window_handle().unwrap().as_raw();
+        let display_handle = window
+            .display_handle()
+            .expect("window must provide a display handle")
+            .as_raw();
+        let window_handle = window
+            .window_handle()
+            .expect("window must provide a window handle")
+            .as_raw();
 
         let gui = Gui::new(window.clone());
 

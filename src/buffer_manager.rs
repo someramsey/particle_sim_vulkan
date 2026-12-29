@@ -17,7 +17,6 @@ pub struct BufferRecipe {
 
 pub struct BufferManager(Arc<Allocator>);
 
-
 impl BufferManager {
     pub fn new(allocator: Arc<Allocator>) -> Self {
         BufferManager(allocator)
@@ -31,8 +30,11 @@ impl BufferManager {
             .usage(recipe.usage)
             .size(size);
 
-        let (handle, allocation) =
-            unsafe { allocator.create_buffer(&buffer_info, &recipe.allocation_info) }.unwrap();
+        let (handle, allocation) = unsafe {
+            allocator
+                .create_buffer(&buffer_info, &recipe.allocation_info)
+                .expect("failed to create buffer")
+        };
 
         Buffer {
             handle,
@@ -46,7 +48,9 @@ impl BufferManager {
         let Self(allocator) = self;
 
         unsafe {
-            let ptr = allocator.map_memory(&mut buffer.allocation).unwrap();
+            let ptr = allocator
+                .map_memory(&mut buffer.allocation)
+                .expect("failed to map buffer memory");
             std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
             allocator.unmap_memory(&mut buffer.allocation);
         }

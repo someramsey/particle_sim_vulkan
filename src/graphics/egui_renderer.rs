@@ -5,7 +5,7 @@ use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     graphics::renderer::IN_FLIGHT_FRAME_COUNT,
-    timing::gpu_timestamper::{GpuTimestamper, TimestampPairTicket, TimestampCategoryTicket},
+    timing::gpu_timestamper::{GpuTimestamper, TimestampCategoryTicket, TimestampPairTicket},
 };
 
 struct EguiFrame {
@@ -55,7 +55,7 @@ impl EguiRenderer {
             device_context
                 .logical_device
                 .create_command_pool(&info, None)
-                .unwrap()
+                .expect("failed to create the egui command pool")
         };
 
         Self {
@@ -94,7 +94,10 @@ impl EguiRenderer {
             .push_back(std::mem::take(&mut self.retired_frees));
 
         while self.textures_to_free.len() > IN_FLIGHT_FRAME_COUNT {
-            let old = self.textures_to_free.pop_front().unwrap();
+            let old = self
+                .textures_to_free
+                .pop_front()
+                .expect("egui texture queue changed while it was above the inflight frame limit");
             self.egui_renderer
                 .free_textures(&old)
                 .expect("Failed to free egui textures");

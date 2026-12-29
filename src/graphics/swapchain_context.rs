@@ -72,13 +72,13 @@ impl SwapchainContext {
         let swapchain = unsafe {
             swapchain_functions
                 .create_swapchain(&create_info, None)
-                .unwrap()
+                .expect("failed to create the vulkan swapchain")
         };
 
         unsafe {
             let image_slots = swapchain_functions
                 .get_swapchain_images(swapchain)
-                .unwrap()
+                .expect("failed to retrieve swapchain images")
                 .into_iter()
                 .enumerate()
                 .map(|(index, image)| {
@@ -93,11 +93,11 @@ impl SwapchainContext {
                         image_view: device_context
                             .logical_device
                             .create_image_view(&view_info, None)
-                            .unwrap(),
+                            .expect("failed to create swapchain image view"),
                         render_finished_semaphore: device_context
                             .logical_device
                             .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
-                            .unwrap(),
+                            .expect("failed to create render finished semaphore"),
                         image_index: index as u32,
                     }
                 })

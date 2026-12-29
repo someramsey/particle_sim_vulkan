@@ -154,7 +154,7 @@ impl Presenter {
                     device_context.physical_device,
                     self.surface,
                 )
-                .unwrap()
+                .expect("failed to query surface capabilities")
         };
 
         let current_extent = surface_capabilities.current_extent;
@@ -168,7 +168,10 @@ impl Presenter {
         }
 
         unsafe {
-            device_context.logical_device.device_wait_idle().unwrap();
+            device_context
+                .logical_device
+                .device_wait_idle()
+                .expect("failed to idle the vulkan device before recreating the swapchain");
         }
 
         let new_swapchain = unsafe {

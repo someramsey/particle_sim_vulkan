@@ -37,7 +37,7 @@ impl RectRenderer {
                     &vk::PipelineLayoutCreateInfo::default().push_constant_ranges(&push_ranges),
                     None,
                 )
-                .unwrap()
+                .expect("failed to create the rectangle renderer pipeline layout")
         };
 
         let pipeline = SceneRenderer::create_scene_pipeline(

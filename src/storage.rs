@@ -296,7 +296,7 @@ impl Storage {
                         .descriptor_pool(descriptor_pool)
                         .set_layouts(&[ping_pong_layout, ping_pong_layout, fixed_layout]),
                 )
-                .unwrap()
+                .expect("failed to allocate particle pingpong descriptor sets")
         }
         .try_into()
         .unwrap();
@@ -444,7 +444,7 @@ impl Storage {
             device_context
                 .logical_device
                 .create_descriptor_set_layout(&create_info, None)
-                .unwrap()
+                .expect("failed to create descriptor set layout")
         }
     }
 
@@ -472,7 +472,7 @@ impl Storage {
                         .pool_sizes(&pool_sizes),
                     None,
                 )
-                .unwrap()
+                .expect("failed to create descriptor pool")
         }
     }
 

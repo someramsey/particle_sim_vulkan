@@ -114,7 +114,7 @@ impl GpuTimestamper {
             let pool = device_context
                 .logical_device
                 .create_query_pool(&info, None)
-                .unwrap();
+                .expect("failed to create the GPU timestamp query pool");
 
             device_context
                 .logical_device

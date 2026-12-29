@@ -214,10 +214,12 @@ impl Renderer {
         unsafe {
             let device = &device_context.logical_device;
 
-            device.reset_fences(&[in_flight_fence]).unwrap();
+            device
+                .reset_fences(&[in_flight_fence])
+                .expect("failed to reset the renderer fence");
             device
                 .queue_submit(device_context.queue, &[submit], in_flight_fence)
-                .unwrap();
+                .expect("failed to submit the renderer command buffer");
 
             presenter.present(device_context.queue, &present_info);
         }
@@ -237,7 +239,7 @@ impl Renderer {
         unsafe {
             device
                 .wait_for_fences(&[frame.in_flight_fence], true, u64::MAX)
-                .unwrap();
+                .expect("failed to wait for the renderer fence");
         }
 
         self.egui_renderer.sync_egui_textures(device_context.queue);
@@ -262,7 +264,7 @@ impl Renderer {
                     &vk::CommandBufferBeginInfo::default()
                         .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
                 )
-                .unwrap();
+                .expect("failed to begin the renderer command buffer");
         }
 
         self.profiler
@@ -324,7 +326,9 @@ impl Renderer {
         );
 
         unsafe {
-            device.end_command_buffer(frame.command_buffer).unwrap();
+            device
+                .end_command_buffer(frame.command_buffer)
+                .expect("failed to end the renderer command buffer");
         }
 
         Self::submit_and_present(

@@ -5,7 +5,7 @@ use crate::{
     compute::{force_tool::ForceTool, physics::Physics, profiler::Profiler},
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    storage::{GRID_WIDTH, Storage},
+    storage::{Storage, GRID_WIDTH},
     timing::gpu_timestamper::{GpuTimestamperLayout, TimestampPairTicket},
     vulkan_context::VulkanContext,
 };
@@ -50,7 +50,7 @@ impl Processor {
             device_context
                 .logical_device
                 .create_command_pool(&info, None)
-                .unwrap()
+                .expect("failed to create the compute command pool")
         };
 
         let [command_buffer] = unsafe {
@@ -62,7 +62,7 @@ impl Processor {
             device_context
                 .logical_device
                 .allocate_command_buffers(&info)
-                .unwrap()
+                .expect("failed to allocate processor command buffers")
         }
         .try_into()
         .unwrap();
@@ -74,7 +74,7 @@ impl Processor {
                     &vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED),
                     None,
                 )
-                .unwrap()
+                .expect("failed to create the processor fence")
         };
 
         let mut gpu_timestamper_layout = GpuTimestamperLayout::new();
@@ -114,10 +114,14 @@ impl Processor {
         let device = &device_context.logical_device;
 
         unsafe {
-            let is_done = device.get_fence_status(self.is_done_fence).unwrap();
+            let is_done = device
+                .get_fence_status(self.is_done_fence)
+                .expect("failed to query the processor fence status");
 
             if is_done {
-                device.reset_fences(&[self.is_done_fence]).unwrap();
+                device
+                    .reset_fences(&[self.is_done_fence])
+                    .expect("failed to reset the processor fence");
             } else {
                 return;
             }
@@ -136,7 +140,7 @@ impl Processor {
 
             device
                 .begin_command_buffer(self.command_buffer, &info)
-                .unwrap();
+                .expect("failed to begin the processor command buffer");
             {
                 self.profiler
                     .reset_timestamper(device, self.command_buffer, self.timestamp_ticket);
@@ -205,13 +209,15 @@ impl Processor {
                 }
             }
 
-            device.end_command_buffer(self.command_buffer).unwrap();
+            device
+                .end_command_buffer(self.command_buffer)
+                .expect("failed to end processor command buffer");
 
             let command_buffers = [self.command_buffer];
             let submit = vk::SubmitInfo::default().command_buffers(&command_buffers);
             device
                 .queue_submit(device_context.queue, &[submit], self.is_done_fence)
-                .unwrap();
+                .expect("failed to submit the processor command buffer");
         }
 
         self.step_in_flight = true;

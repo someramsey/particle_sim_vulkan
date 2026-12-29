@@ -213,7 +213,7 @@ fn create_logical_device_and_queue(
     let device = unsafe {
         instance
             .create_device(physical_device, &device_create_info, None)
-            .unwrap()
+            .expect("failed to create the Vulkan logical device")
     };
 
     let queue = unsafe { device.get_device_queue(queue_family_index, 0) };

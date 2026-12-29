@@ -7,10 +7,10 @@ use crate::{
     device_destructible::DeviceDestructible,
     shader_file::include_shader_file,
     storage::{
-        CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS,
+        Storage, CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS,
         PARTICLE_BODY_REPULSION_INNER_RANGE, PARTICLE_BODY_REPULSION_OUTER_RANGE,
         PARTICLE_BODY_REPULSION_STRENGTH, PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE,
-        PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Storage,
+        PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME,
     },
     timing::gpu_timestamper::{GpuTimestamper, TimestampCategoryTicket, TimestampPairTicket},
     vulkan_context::VulkanContext,
@@ -76,14 +76,14 @@ impl Physics {
                         .push_constant_ranges(&push_ranges),
                     None,
                 )
-                .unwrap()
+                .expect("failed to create the physics pipeline layout")
         };
 
         let module = VulkanContext::create_shader_module(
             device,
             include_shader_file!("compute.physics.comp.spv"),
         )
-        .unwrap();
+        .expect("failed to create the physics shader module");
 
         let specialization_constants = SpecializationConstants {
             cell_capacity: CELL_CAPACITY,
@@ -106,7 +106,7 @@ impl Physics {
         let pipeline = unsafe {
             device
                 .create_compute_pipelines(vk::PipelineCache::null(), &[info], None)
-                .unwrap()[0]
+                .expect("failed to create the physics compute pipeline")[0]
         };
 
         unsafe {

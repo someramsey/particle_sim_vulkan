@@ -57,19 +57,21 @@ pub fn draw(
 
     let slot: &Option<Resources> = unsafe { &*std::ptr::addr_of!(RESOURCES) };
 
-    slot.as_ref().unwrap().render(
-        &device_context.logical_device,
-        command_buffer,
-        image_view,
-        viewports,
-        render_area,
-        camera_position,
-        camera_zoom,
-        aspect_ratio,
-        color,
-        from,
-        to,
-    );
+    slot.as_ref()
+        .unwrap()
+        .render(
+            &device_context.logical_device,
+            command_buffer,
+            image_view,
+            viewports,
+            render_area,
+            camera_position,
+            camera_zoom,
+            aspect_ratio,
+            color,
+            from,
+            to,
+        );
 }
 
 impl Resources {

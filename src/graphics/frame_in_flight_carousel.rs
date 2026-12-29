@@ -33,7 +33,7 @@ impl FrameInFlightCarousel {
             device_context
                 .logical_device
                 .create_command_pool(&info, None)
-                .unwrap()
+                .expect("failed to create the renderer command pool")
         };
 
         let command_buffers: [vk::CommandBuffer; IN_FLIGHT_FRAME_COUNT] = unsafe {
@@ -45,7 +45,7 @@ impl FrameInFlightCarousel {
             device_context
                 .logical_device
                 .allocate_command_buffers(&info)
-                .unwrap()
+                .expect("failed to allocate renderer command buffers")
         }
         .try_into()
         .unwrap();
@@ -58,14 +58,14 @@ impl FrameInFlightCarousel {
                         &vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED),
                         None,
                     )
-                    .unwrap()
+                    .expect("failed to create renderer fence")
             };
 
             let image_acquired_semaphore = unsafe {
                 device_context
                     .logical_device
                     .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
-                    .unwrap()
+                    .expect("failed to create image acquired semaphore")
             };
             let timestamp_ticket = gpu_timestamper_layout.timestamp_ticket();
 
@@ -96,7 +96,9 @@ impl DeviceDestructible for FrameInFlightCarousel {
     unsafe fn destroy(self, device: &ash::Device) {
         unsafe {
             let fences = self.frame_slots.each_ref().map(|slot| slot.in_flight_fence);
-            device.wait_for_fences(&fences, true, u64::MAX).unwrap();
+            device
+                .wait_for_fences(&fences, true, u64::MAX)
+                .expect("failed to wait for inflight fences during destruction");
 
             for slot in self.frame_slots {
                 device.destroy_fence(slot.in_flight_fence, None);

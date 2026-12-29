@@ -2,10 +2,15 @@ use ash::vk;
 use glam::{Vec2, Vec3};
 
 use crate::{
-    device_context::DeviceContext, device_destructible::DeviceDestructible, graphics::{
+    device_context::DeviceContext,
+    device_destructible::DeviceDestructible,
+    graphics::{
         particle_renderer::ParticleRenderer, rect_renderer::RectRenderer,
         renderer::CameraProjection, swapchain_context::SwapchainImageHandle,
-    }, storage::{GRID_WIDTH, PARTICLE_BODY_RADIUS, Storage}, timing::gpu_timestamper::{GpuTimestamper, TimestampCategoryTicket, TimestampPairTicket}, vulkan_context::VulkanContext,
+    },
+    storage::{Storage, GRID_WIDTH, PARTICLE_BODY_RADIUS},
+    timing::gpu_timestamper::{GpuTimestamper, TimestampCategoryTicket, TimestampPairTicket},
+    vulkan_context::VulkanContext,
 };
 
 const CLEAR_COLOR: vk::ClearColorValue = vk::ClearColorValue {
@@ -125,12 +130,12 @@ impl SceneRenderer {
             &device_context.logical_device,
             vertex_shader_bytes,
         )
-        .unwrap();
+        .expect("failed to create shader module");
         let frag_module = VulkanContext::create_shader_module(
             &device_context.logical_device,
             fragment_shader_bytes,
         )
-        .unwrap();
+        .expect("failed to create shader module");
 
         let stages = [
             vk::PipelineShaderStageCreateInfo::default()
@@ -186,7 +191,7 @@ impl SceneRenderer {
 
         let pipeline =
             VulkanContext::create_graphics_pipeline(&device_context.logical_device, create_info)
-                .unwrap();
+                .expect("failed to create the scene graphics pipeline");
 
         unsafe {
             device_context
