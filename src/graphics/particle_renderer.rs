@@ -3,10 +3,7 @@ use ash::vk;
 use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    graphics::{
-        renderer::{self, CameraProjection},
-        swapchain_context::SwapchainContext,
-    },
+    graphics::renderer::{self, CameraProjection},
     shader_file::include_shader_file,
     storage::{
         CELL_CAPACITY, PARTICLE_BODY_RADIUS, PARTICLE_POLES_AMOUNT, PARTICLE_TYPE_AMOUNT, Storage,
@@ -35,8 +32,8 @@ pub struct ParticleRenderer {
 impl ParticleRenderer {
     pub fn new(
         device_context: &DeviceContext,
-        swapchain_context: &SwapchainContext,
         storage: &Storage,
+        color_format: vk::Format,
     ) -> Self {
         let set_layouts = [storage.fixed_layout, storage.ping_pong_layout];
         let push_ranges = [vk::PushConstantRange::default()
@@ -58,7 +55,7 @@ impl ParticleRenderer {
 
         let pipeline = renderer::create_scene_pipeline(
             device_context,
-            swapchain_context.format,
+            color_format,
             pipeline_layout,
             include_shader_file!("graphics.draw_particles.vert.spv"),
             include_shader_file!("graphics.draw_particles.frag.spv"),

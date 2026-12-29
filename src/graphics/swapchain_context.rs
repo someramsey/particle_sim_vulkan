@@ -1,8 +1,10 @@
-use ash::{khr, vk};
+use ash::{khr, prelude::VkResult, vk};
+use glam::UVec2;
 
 use crate::{device_context::DeviceContext, graphics::renderer::COLOR_RANGE};
 
-pub struct SwapchainImageSlot {
+#[derive(Copy, Clone)]
+pub struct SwapchainImageHandle {
     pub image: vk::Image,
     pub image_view: vk::ImageView,
     pub image_index: u32,
@@ -10,82 +12,71 @@ pub struct SwapchainImageSlot {
 }
 
 pub struct SwapchainContext {
-    pub loader: khr::swapchain::Device,
     pub swapchain: vk::SwapchainKHR,
-    pub format: vk::Format,
     pub extent: vk::Extent2D,
-    image_slots: Vec<SwapchainImageSlot>,
+    image_slots: Vec<SwapchainImageHandle>,
 }
 
 impl SwapchainContext {
-    pub fn new(
-        instance: &ash::Instance,
+    pub unsafe fn new(
         device_context: &DeviceContext,
-        surface_loader: &khr::surface::Instance,
+        swapchain_functions: &khr::swapchain::Device,
         surface: vk::SurfaceKHR,
-        window_width: u32,
-        window_height: u32,
+        surface_capabilities: &vk::SurfaceCapabilitiesKHR,
+        surface_format: vk::SurfaceFormatKHR,
+        present_mode: vk::PresentModeKHR,
+        window_size: UVec2,
+        old_swapchain: Option<vk::SwapchainKHR>,
     ) -> Self {
-        unsafe {
-            let device = &device_context.logical_device;
+        let wanted_image_count = surface_capabilities.min_image_count + 1;
+        let image_count = match surface_capabilities.max_image_count {
+            0 => wanted_image_count,
+            max => wanted_image_count.min(max),
+        };
 
-            let surface_format = surface_loader
-                .get_physical_device_surface_formats(device_context.physical_device, surface)
-                .unwrap()[0];
+        let extent = match surface_capabilities.current_extent.width {
+            u32::MAX => vk::Extent2D {
+                width: window_size.x,
+                height: window_size.y,
+            },
+            _ => surface_capabilities.current_extent,
+        };
 
-            let capabilities = surface_loader
-                .get_physical_device_surface_capabilities(device_context.physical_device, surface)
-                .unwrap();
+        let pre_transform = if surface_capabilities
+            .supported_transforms
+            .contains(vk::SurfaceTransformFlagsKHR::IDENTITY)
+        {
+            vk::SurfaceTransformFlagsKHR::IDENTITY
+        } else {
+            surface_capabilities.current_transform
+        };
 
-            let wanted_image_count = capabilities.min_image_count + 1;
-            let image_count = match capabilities.max_image_count {
-                0 => wanted_image_count,
-                max => wanted_image_count.min(max),
-            };
+        let mut create_info = vk::SwapchainCreateInfoKHR::default()
+            .surface(surface)
+            .min_image_count(image_count)
+            .image_color_space(surface_format.color_space)
+            .image_format(surface_format.format)
+            .image_extent(extent)
+            .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+            .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
+            .pre_transform(pre_transform)
+            .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
+            .present_mode(present_mode)
+            .clipped(true)
+            .image_array_layers(1);
 
-            let extent = match capabilities.current_extent.width {
-                u32::MAX => vk::Extent2D {
-                    width: window_width,
-                    height: window_height,
-                },
-                _ => capabilities.current_extent,
-            };
+        if let Some(old_swapchain) = old_swapchain {
+            create_info = create_info.old_swapchain(old_swapchain);
+        }
 
-            let pre_transform = if capabilities
-                .supported_transforms
-                .contains(vk::SurfaceTransformFlagsKHR::IDENTITY)
-            {
-                vk::SurfaceTransformFlagsKHR::IDENTITY
-            } else {
-                capabilities.current_transform
-            };
-
-            let present_mode = surface_loader
-                .get_physical_device_surface_present_modes(device_context.physical_device, surface)
+        let swapchain = unsafe {
+            swapchain_functions
+                .create_swapchain(&create_info, None)
                 .unwrap()
-                .into_iter()
-                .find(|&mode| mode == vk::PresentModeKHR::MAILBOX)
-                .unwrap_or(vk::PresentModeKHR::FIFO);
+        };
 
-            let loader = khr::swapchain::Device::new(instance, device);
-
-            let create_info = vk::SwapchainCreateInfoKHR::default()
-                .surface(surface)
-                .min_image_count(image_count)
-                .image_color_space(surface_format.color_space)
-                .image_format(surface_format.format)
-                .image_extent(extent)
-                .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
-                .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
-                .pre_transform(pre_transform)
-                .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
-                .present_mode(present_mode)
-                .clipped(true)
-                .image_array_layers(1);
-
-            let swapchain = loader.create_swapchain(&create_info, None).unwrap();
-
-            let image_slots = loader
+        unsafe {
+            let image_slots = swapchain_functions
                 .get_swapchain_images(swapchain)
                 .unwrap()
                 .into_iter()
@@ -97,10 +88,14 @@ impl SwapchainContext {
                         .format(surface_format.format)
                         .subresource_range(COLOR_RANGE);
 
-                    SwapchainImageSlot {
+                    SwapchainImageHandle {
                         image,
-                        image_view: device.create_image_view(&view_info, None).unwrap(),
-                        render_finished_semaphore: device
+                        image_view: device_context
+                            .logical_device
+                            .create_image_view(&view_info, None)
+                            .unwrap(),
+                        render_finished_semaphore: device_context
+                            .logical_device
                             .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
                             .unwrap(),
                         image_index: index as u32,
@@ -109,37 +104,42 @@ impl SwapchainContext {
                 .collect();
 
             SwapchainContext {
-                loader,
                 swapchain,
-                format: surface_format.format,
-                extent,
                 image_slots,
+                extent,
             }
         }
     }
 
-    pub fn acquire_image(&self, image_acquired_semaphore: vk::Semaphore) -> &SwapchainImageSlot {
-        let (image_index, _suboptimal) = unsafe {
-            self.loader
-                .acquire_next_image(
-                    self.swapchain,
-                    u64::MAX,
-                    image_acquired_semaphore,
-                    vk::Fence::null(),
-                )
-                .unwrap()
-        };
+    pub unsafe fn acquire_image(
+        &self,
+        swapchain_functions: &khr::swapchain::Device,
+        image_acquired_semaphore: vk::Semaphore,
+    ) -> VkResult<(SwapchainImageHandle, bool)> {
+        let (image_index, suboptimal) = unsafe {
+            swapchain_functions.acquire_next_image(
+                self.swapchain,
+                u64::MAX,
+                image_acquired_semaphore,
+                vk::Fence::null(),
+            )
+        }?;
 
-        &self.image_slots[image_index as usize]
+        Ok((self.image_slots[image_index as usize], suboptimal))
     }
 
-    pub fn destroy(&self, device: &ash::Device) {
+    pub unsafe fn destroy(
+        &self,
+        device: &ash::Device,
+        swapchain_functions: &khr::swapchain::Device,
+    ) {
         unsafe {
             for slot in &self.image_slots {
                 device.destroy_semaphore(slot.render_finished_semaphore, None);
                 device.destroy_image_view(slot.image_view, None);
             }
-            self.loader.destroy_swapchain(self.swapchain, None);
+
+            swapchain_functions.destroy_swapchain(self.swapchain, None);
         }
     }
 }

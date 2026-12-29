@@ -17,7 +17,7 @@ use winit::{
     dpi::PhysicalSize,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    window::{Window, WindowButtons, WindowId},
+    window::{Window, WindowId},
 };
 
 use crate::app::App;
@@ -35,9 +35,7 @@ impl ApplicationHandler for Runner {
 
             let attrs = Window::default_attributes()
                 .with_title("particles")
-                .with_inner_size(PhysicalSize::new(WINDOW_WIDTH, WINDOW_HEIGHT))
-                .with_resizable(false)
-                .with_enabled_buttons(WindowButtons::CLOSE);
+                .with_inner_size(PhysicalSize::new(WINDOW_WIDTH, WINDOW_HEIGHT));
 
             let window = event_loop
                 .create_window(attrs)

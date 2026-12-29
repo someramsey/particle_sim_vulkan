@@ -1,5 +1,5 @@
 use ash::khr;
-use glam::Vec2;
+use glam::{UVec2, Vec2};
 use std::{rc::Rc, sync::Arc};
 use winit::{
     event::{MouseScrollDelta, WindowEvent},
@@ -34,6 +34,7 @@ pub struct AppState {
     pub using_tool: bool,
     pub do_step: bool,
     pub mouse_position: Vec2,
+    pub minimized: bool,
 
     pub tool_position: Vec2,
     pub tool_selection: ToolSelection,
@@ -51,6 +52,7 @@ impl AppState {
             panning: false,
             using_tool: false,
             running: false,
+            minimized: false,
             tool_selection: ToolSelection::None,
             tool_strength: 10.0,
             tool_size: 20.0,
@@ -124,15 +126,16 @@ impl App {
 
         let storage = Storage::new(&device_context, &mut buffer_manager);
 
+        let window_size = window.inner_size();
+
         let renderer = Renderer::new(
             &vulkan_context.instance,
             &device_context,
             surface_loader,
-            &storage,
             surface,
+            &storage,
             allocator,
-            window.inner_size().width,
-            window.inner_size().height,
+            UVec2::new(window_size.width, window_size.height),
         );
 
         let processor = Processor::new(&device_context, &storage);
@@ -156,6 +159,12 @@ impl App {
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+
+            WindowEvent::Resized(new_size) => {
+                let new_window_size = UVec2::new(new_size.width, new_size.height);
+                self.renderer.presenter.set_window_size(new_window_size);
+                self.state.minimized = new_window_size.x == 0 || new_window_size.y == 0;
+            }
 
             WindowEvent::MouseWheel { delta, .. } => {
                 if !egui_consumed {
@@ -253,12 +262,14 @@ impl App {
             Direction::Backward => self.storage.group_b.descriptor_set,
         };
 
-        self.renderer.step(
-            &self.device_context,
-            particles_set,
-            self.storage.fixed_set,
-            &mut self.state,
-        );
+        if !self.state.minimized {
+            self.renderer.step(
+                &self.device_context,
+                particles_set,
+                self.storage.fixed_set,
+                &mut self.state,
+            );
+        }
     }
 
     pub fn destroy(mut self) {
