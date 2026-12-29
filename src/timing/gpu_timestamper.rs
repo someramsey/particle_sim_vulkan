@@ -1,8 +1,9 @@
 use ash::vk;
 
-use crate::{device_context::DeviceContext, device_destructible::DeviceDestructible};
-
-const SAMPLE_WINDOW: usize = 120;
+use crate::{
+    device_context::DeviceContext, device_destructible::DeviceDestructible,
+    timing::average::Average,
+};
 
 #[derive(Clone, Copy)]
 pub struct TimingCategoryTicket {
@@ -16,12 +17,28 @@ pub struct TimestampTicket {
 }
 
 #[derive(Default)]
-pub struct TimeRecorderLayout {
+pub struct GpuTimestamperLayout {
     ticket_count: u32,
     category_count: u32,
 }
+pub struct GpuTimingCategory<TAverage: Average> {
+    pub average: TAverage,
+    pub ticket: TimingCategoryTicket,
+}
 
-impl TimeRecorderLayout {
+impl<T: Average> GpuTimingCategory<T> {
+    pub fn new(average: T, ticket: TimingCategoryTicket) -> Self {
+        Self { average, ticket }
+    }
+
+    pub fn record(&mut self, gpu_timestamper: &GpuTimestamper) -> Option<f64> {
+        gpu_timestamper
+            .retrieve(self.ticket)
+            .map(|sample| self.average.next(sample))
+    }
+}
+
+impl GpuTimestamperLayout {
     pub fn new() -> Self {
         Self {
             ticket_count: 0,
@@ -29,7 +46,7 @@ impl TimeRecorderLayout {
         }
     }
 
-    pub fn create_timestamp_ticket(&mut self) -> TimestampTicket {
+    pub fn timestamp_ticket(&mut self) -> TimestampTicket {
         let ticket = TimestampTicket {
             id: self.ticket_count,
         };
@@ -37,7 +54,7 @@ impl TimeRecorderLayout {
         ticket
     }
 
-    pub fn create_timing_category_ticket(&mut self) -> TimingCategoryTicket {
+    pub fn category_ticket(&mut self) -> TimingCategoryTicket {
         let category = TimingCategoryTicket {
             id: self.category_count,
         };
@@ -46,49 +63,20 @@ impl TimeRecorderLayout {
     }
 }
 
-#[derive(Clone)]
-struct TimingLog {
-    samples: [f64; SAMPLE_WINDOW],
-    next: usize,
-    filled_length: usize,
-}
-
-impl TimingLog {
-    fn new() -> Self {
-        Self {
-            samples: [0.0; SAMPLE_WINDOW],
-            next: 0,
-            filled_length: 0,
-        }
-    }
-
-    fn push(&mut self, ms: f64) {
-        self.samples[self.next] = ms;
-        self.next = (self.next + 1) % SAMPLE_WINDOW;
-        self.filled_length = (self.filled_length + 1).min(SAMPLE_WINDOW);
-    }
-
-    fn average(&self) -> Option<f64> {
-        (self.filled_length > 0).then(|| {
-            self.samples[..self.filled_length].iter().sum::<f64>() / self.filled_length as f64
-        })
-    }
-}
-
-struct TimeRecorderState {
+struct GpuTimestamperState {
     query_pool: vk::QueryPool,
-    logs: Vec<TimingLog>,
+    durations_ms: Vec<Option<f64>>,
     period_ms: f64,
     timestamp_mask: u64,
 }
 
-impl TimeRecorderState {
+impl GpuTimestamperState {
     fn elapsed_ms_between(&self, start: u64, end: u64) -> f64 {
         (end.wrapping_sub(start) & self.timestamp_mask) as f64 * self.period_ms
     }
 
     fn slots_per_ticket(&self) -> u32 {
-        self.logs.len() as u32 * 2
+        self.durations_ms.len() as u32 * 2
     }
 
     fn slot_index_at_ticket(&self, ticket: TimestampTicket) -> u32 {
@@ -104,10 +92,10 @@ impl TimeRecorderState {
     }
 }
 
-pub struct TimeRecorder(Option<TimeRecorderState>);
+pub struct GpuTimestamper(Option<GpuTimestamperState>);
 
-impl TimeRecorder {
-    pub fn new(layout: TimeRecorderLayout, device_context: &DeviceContext) -> Self {
+impl GpuTimestamper {
+    pub fn new(layout: GpuTimestamperLayout, device_context: &DeviceContext) -> Self {
         let Some(support) = &device_context.timestamp_support else {
             return Self(None);
         };
@@ -142,15 +130,15 @@ impl TimeRecorder {
 
         const NANOS_PER_MILLI: f64 = 1.0e6;
 
-        Self(Some(TimeRecorderState {
+        Self(Some(GpuTimestamperState {
             query_pool,
-            logs: vec![TimingLog::new(); layout.category_count as usize],
+            durations_ms: vec![None; layout.category_count as usize],
             period_ms: support.period_ns as f64 / NANOS_PER_MILLI,
             timestamp_mask,
         }))
     }
 
-    pub fn record_begin(
+    pub fn timestamp_begin(
         &self,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
@@ -171,7 +159,7 @@ impl TimeRecorder {
         }
     }
 
-    pub fn record_end(
+    pub fn timestamp_end(
         &self,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
@@ -193,8 +181,36 @@ impl TimeRecorder {
     }
 
     //needs to be called once per CommandBuffer
-    pub fn collect(
-        &mut self,
+    pub fn collect(&mut self, device: &ash::Device, ticket: TimestampTicket) {
+        let Self(Some(state)) = self else {
+            return;
+        };
+
+        let mut data = vec![[0u64; 2]; state.slots_per_ticket() as usize];
+        let result = unsafe {
+            device.get_query_pool_results(
+                state.query_pool,
+                state.slot_index_at_ticket(ticket),
+                &mut data,
+                vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WITH_AVAILABILITY,
+            )
+        };
+
+        state.durations_ms.fill(None);
+
+        if matches!(result, Ok(()) | Err(vk::Result::NOT_READY)) {
+            for (index, pair) in data.chunks_exact(2).enumerate() {
+                let ([start, start_ready], [end, end_ready]) = (pair[0], pair[1]);
+
+                if start_ready != 0 && end_ready != 0 {
+                    state.durations_ms[index] = Some(state.elapsed_ms_between(start, end));
+                }
+            }
+        }
+    }
+
+    pub fn reset_slots(
+        &self,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
         ticket: TimestampTicket,
@@ -203,44 +219,26 @@ impl TimeRecorder {
             return;
         };
 
-        let first_slot = state.slot_index_at_ticket(ticket);
-        let mut ticks = vec![0u64; state.slots_per_ticket() as usize];
-        let result = unsafe {
-            device.get_query_pool_results(
-                state.query_pool,
-                first_slot,
-                &mut ticks,
-                vk::QueryResultFlags::TYPE_64,
-            )
-        };
-
-        if result.is_ok() {
-            for (index, pair) in ticks.chunks_exact(2).enumerate() {
-                let ms = state.elapsed_ms_between(pair[0], pair[1]);
-                state.logs[index].push(ms);
-            }
-        }
-
         unsafe {
             device.cmd_reset_query_pool(
                 command_buffer,
                 state.query_pool,
-                first_slot,
+                state.slot_index_at_ticket(ticket),
                 state.slots_per_ticket(),
             );
         }
     }
 
-    pub fn average(&self, category: TimingCategoryTicket) -> Option<f64> {
+    pub fn retrieve(&self, category: TimingCategoryTicket) -> Option<f64> {
         let Self(Some(state)) = self else {
             return None;
         };
 
-        state.logs[category.id as usize].average()
+        state.durations_ms[category.id as usize]
     }
 }
 
-impl DeviceDestructible for TimeRecorder {
+impl DeviceDestructible for GpuTimestamper {
     unsafe fn destroy(self, device: &ash::Device) {
         if let Some(state) = self.0 {
             unsafe { device.destroy_query_pool(state.query_pool, None) };

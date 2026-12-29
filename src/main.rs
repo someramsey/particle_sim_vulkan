@@ -9,7 +9,7 @@ mod graphics;
 mod gui;
 mod shader_file;
 mod storage;
-mod time_recorder;
+mod timing;
 mod vulkan_context;
 
 use winit::{
@@ -53,9 +53,9 @@ impl ApplicationHandler for Runner {
         }
     }
 
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Self::Running(app) = self {
-            app.update();
+            app.update(event_loop);
         }
     }
 

@@ -2,11 +2,11 @@ use ash::vk;
 
 use crate::{
     app::{AppState, ToolSelection},
-    compute::{force_tool::ForceTool, physics::Physics},
+    compute::{force_tool::ForceTool, physics::Physics, profiler::Profiler},
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     storage::{GRID_WIDTH, Storage},
-    time_recorder::{TimeRecorder, TimeRecorderLayout, TimestampTicket},
+    timing::gpu_timestamper::{GpuTimestamperLayout, TimestampTicket},
     vulkan_context::VulkanContext,
 };
 
@@ -28,12 +28,11 @@ impl Direction {
 pub struct Processor {
     command_pool: vk::CommandPool,
     command_buffer: vk::CommandBuffer,
+    timestamp_ticket: TimestampTicket,
     is_done_fence: vk::Fence,
 
     step_in_flight: bool,
-
-    pub time_recorder: TimeRecorder,
-    timestamp_ticket: TimestampTicket,
+    profiler: Profiler,
 
     pub direction: Direction,
 
@@ -78,13 +77,13 @@ impl Processor {
                 .unwrap()
         };
 
-        let mut time_recorder_layout = TimeRecorderLayout::new();
-        let timestamp_ticket = time_recorder_layout.create_timestamp_ticket();
+        let mut gpu_timestamper_layout = GpuTimestamperLayout::new();
+        let timestamp_ticket = gpu_timestamper_layout.timestamp_ticket();
 
-        let physics = Physics::new(device_context, &mut time_recorder_layout, storage);
+        let physics = Physics::new(device_context, storage);
         let force_tool = ForceTool::new(device_context, storage);
 
-        let time_recorder = TimeRecorder::new(time_recorder_layout, device_context);
+        let profiler = Profiler::new(gpu_timestamper_layout, device_context);
 
         Processor {
             command_pool,
@@ -92,7 +91,7 @@ impl Processor {
             is_done_fence,
             direction: Direction::Forward,
             step_in_flight: false,
-            time_recorder,
+            profiler,
             timestamp_ticket,
             physics,
             force_tool,
@@ -110,6 +109,7 @@ impl Processor {
 
         unsafe {
             let is_done = device.get_fence_status(self.is_done_fence).unwrap();
+
             if is_done {
                 device.reset_fences(&[self.is_done_fence]).unwrap();
             } else {
@@ -121,6 +121,9 @@ impl Processor {
             self.direction = self.direction.invert();
         }
 
+        self.profiler
+            .record(device, self.timestamp_ticket, app_state);
+
         unsafe {
             let info = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
@@ -129,10 +132,8 @@ impl Processor {
                 .begin_command_buffer(self.command_buffer, &info)
                 .unwrap();
             {
-                self.time_recorder
-                    .collect(device, self.command_buffer, self.timestamp_ticket);
-
-                app_state.physics_ms = self.time_recorder.average(self.physics.timing_category);
+                self.profiler
+                    .reset_timestamper(device, self.command_buffer, self.timestamp_ticket);
 
                 let (source_group, target_group) = match self.direction {
                     Direction::Forward => (&storage.group_a, &storage.group_b),
@@ -173,7 +174,7 @@ impl Processor {
                 self.physics.record(
                     device_context,
                     self.command_buffer,
-                    &mut self.time_recorder,
+                    &mut self.profiler,
                     self.timestamp_ticket,
                     storage.fixed_set,
                     source_group.descriptor_set,
@@ -279,7 +280,7 @@ impl DeviceDestructible for Processor {
         unsafe {
             self.force_tool.destroy(device);
             self.physics.destroy(device);
-            self.time_recorder.destroy(device);
+            self.profiler.destroy(device);
 
             device.destroy_fence(self.is_done_fence, None);
             device.destroy_command_pool(self.command_pool, None);

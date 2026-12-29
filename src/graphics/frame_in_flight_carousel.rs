@@ -4,7 +4,7 @@ use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     graphics::renderer::IN_FLIGHT_FRAME_COUNT,
-    time_recorder::{TimeRecorderLayout, TimestampTicket},
+    timing::gpu_timestamper::{GpuTimestamperLayout, TimestampTicket},
 };
 
 pub struct FrameInFlight {
@@ -23,7 +23,7 @@ pub struct FrameInFlightCarousel {
 impl FrameInFlightCarousel {
     pub fn new(
         device_context: &DeviceContext,
-        time_recorder_layout: &mut TimeRecorderLayout,
+        gpu_timestamper_layout: &mut GpuTimestamperLayout,
     ) -> Self {
         let command_pool = unsafe {
             let info = vk::CommandPoolCreateInfo::default()
@@ -67,7 +67,7 @@ impl FrameInFlightCarousel {
                     .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
                     .unwrap()
             };
-            let timestamp_ticket = time_recorder_layout.create_timestamp_ticket();
+            let timestamp_ticket = gpu_timestamper_layout.timestamp_ticket();
 
             FrameInFlight {
                 command_buffer,
