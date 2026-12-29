@@ -10,7 +10,7 @@ use winit::{event::WindowEvent, window::Window};
 use crate::{
     app::{AppState, ToolSelection},
     graphics::renderer::Renderer,
-    storage::GRID_WIDTH,
+    storage::{GRID_CELLS_LIMITS, GRID_WIDTH, PARTICLE_TYPE_LIMITS},
 };
 
 const PLAY_PAUSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::Space);
@@ -28,6 +28,10 @@ pub struct Gui {
 
     notice: Option<(&'static str, Instant)>,
     show_debug: bool,
+    show_generate: bool,
+    world_size: u32,
+    particle_count: u32,
+    particle_type_count: u32,
 }
 
 impl Gui {
@@ -53,7 +57,11 @@ impl Gui {
             dirty: true,
             repaint_at: None,
             show_debug: false,
+            show_generate: false,
             notice: None,
+            world_size: 128,
+            particle_count: 1024,
+            particle_type_count: 2,
         }
     }
 
@@ -97,6 +105,7 @@ impl Gui {
     }
 
     fn build(&mut self, ctx: &egui::Context, app_state: &mut AppState) {
+        self.world_generation_modal(ctx);
         self.top_bar(ctx);
         self.debug_window(ctx, app_state);
         self.tools(ctx, app_state);
@@ -335,7 +344,9 @@ impl Gui {
                     load |= item("Load", &LOAD);
                     export |= item("Export", &EXPORT);
 
-                    if ui.button("Generate").clicked() {}
+                    if ui.button("Generate").clicked() {
+                        self.show_generate = true;
+                    }
                 });
 
                 if ui.button("Settings").clicked() {}
@@ -344,6 +355,87 @@ impl Gui {
         });
 
         // TODO: implement load and export
+    }
+
+    fn density_input(ui: &mut egui::Ui, particle_count: &mut u32, world_size: u32) {
+        let cells = (world_size as f64).powi(2);
+        let mut density = *particle_count as f64 / cells * 100.0;
+
+        ui.label("Density");
+
+        let response = ui.add(
+            egui::DragValue::new(&mut density)
+                .range(0.0..=100.0)
+                .speed(0.5)
+                .max_decimals(2)
+                .suffix("%")
+                .update_while_editing(false),
+        );
+
+        if response.changed() {
+            *particle_count = (density / 100.0 * cells).round() as u32;
+        }
+    }
+
+    fn world_generation_modal(&mut self, ctx: &egui::Context) {
+        if !self.show_generate {
+            return;
+        }
+
+        let modal = egui::Modal::new(egui::Id::new("generate_world"))
+            .frame(egui::Frame::popup(&ctx.style()).inner_margin(20.0))
+            .show(ctx, |ui| {
+                ui.heading("Generate World");
+                ui.add_space(8.0);
+
+                rounded_number_increment(
+                    ui,
+                    "Grid Size",
+                    &mut self.world_size,
+                    GRID_CELLS_LIMITS,
+                    4,
+                );
+
+                ui.horizontal(|ui| {
+                    number_increment(
+                        ui,
+                        "Particle Count",
+                        &mut self.particle_count,
+                        0..=u32::MAX,
+                        1,
+                    );
+                    ui.add_space(8.0);
+                    Self::density_input(ui, &mut self.particle_count, self.world_size);
+                });
+
+                number_increment(
+                    ui,
+                    "Particle Types",
+                    &mut self.particle_type_count,
+                    PARTICLE_TYPE_LIMITS,
+                    1,
+                );
+
+                ui.add_space(8.0);
+                ui.spacing_mut().button_padding = egui::vec2(10.0, 5.0);
+
+                let (generate, cancel) = egui::Sides::new().show(
+                    ui,
+                    |ui| ui.button("Generate").clicked(),
+                    |ui| ui.button("Cancel").clicked(),
+                );
+
+                if generate {
+                } else if cancel {
+                    self.show_generate = false;
+                }
+            });
+
+        if modal.should_close() {
+            self.show_generate = false;
+        }
+
+        ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { .. })));
     }
 }
 
@@ -373,4 +465,48 @@ fn scroll_slider(ui: &mut egui::Ui, label: &str, value: &mut f32, max: f32) {
             *value = (value.round() + notches).clamp(0.0, max);
         }
     }
+}
+
+fn rounded_number_increment(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut u32,
+    range: std::ops::RangeInclusive<u32>,
+    step: u32,
+) {
+    number_increment(ui, label, value, range, step);
+
+    *value = ((*value as f64 / step as f64).round() as u32)
+        .max(1)
+        .saturating_mul(step);
+}
+
+fn number_increment(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut u32,
+    range: std::ops::RangeInclusive<u32>,
+    increment: u32,
+) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+
+        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing.x = 2.0;
+
+        if ui.button(egui::RichText::new("⏷").size(12.0)).clicked() {
+            *value = value.saturating_sub(increment);
+        }
+
+        ui.add(
+            egui::DragValue::new(value)
+                .speed(increment as f64)
+                .range(range)
+                .update_while_editing(false),
+        );
+
+        if ui.button(egui::RichText::new("⏶").size(12.0)).clicked() {
+            *value = value.saturating_add(increment);
+        }
+    });
 }

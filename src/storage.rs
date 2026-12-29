@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
@@ -8,6 +10,9 @@ use crate::{
 };
 
 pub const SIM_DELTATIME: f32 = 1.0 / 60.0;
+
+pub const GRID_CELLS_LIMITS: RangeInclusive<u32> = 4..=2048;
+pub const PARTICLE_TYPE_LIMITS: RangeInclusive<u32> = 1..=128;
 
 pub const PARTICLE_TYPE_AMOUNT: u32 = 4;
 pub const PARTICLE_BODY_RADIUS: f32 = 1.0;
