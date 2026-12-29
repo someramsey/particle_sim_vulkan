@@ -12,7 +12,7 @@ use crate::{
         PARTICLE_BODY_REPULSION_STRENGTH, PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE,
         PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Storage,
     },
-    timing::gpu_timestamper::{GpuTimestamper, TimestampPairTicket, TimestampCategoryTicket},
+    timing::gpu_timestamper::{GpuTimestamper, TimestampCategoryTicket, TimestampPairTicket},
     vulkan_context::VulkanContext,
 };
 
@@ -49,8 +49,8 @@ const SPECIALIZATION_MAP: [vk::SpecializationMapEntry; 1] = [vk::SpecializationM
 }];
 
 pub struct Physics {
-    pub pipeline: vk::Pipeline,
-    pub pipeline_layout: vk::PipelineLayout,
+    pipeline: vk::Pipeline,
+    pipeline_layout: vk::PipelineLayout,
     timing_category: TimestampCategoryTicket,
 }
 
