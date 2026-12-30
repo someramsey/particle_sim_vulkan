@@ -119,8 +119,11 @@ impl Processor {
                 .expect("failed to begin the processor command buffer");
 
             {
-                self.profiler
-                    .reset_timestamper(device, self.command_buffer, self.timestamp_ticket);
+                self.profiler.gpu_timestamper.record_reset_slots(
+                    device,
+                    self.command_buffer,
+                    self.timestamp_ticket,
+                );
 
                 VulkanContext::record_memory_barrier(
                     device,

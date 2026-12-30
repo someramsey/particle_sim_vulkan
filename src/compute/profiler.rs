@@ -56,18 +56,6 @@ impl Profiler {
         app_state.timing_stats.compute_interval_ms = self.frame_time_sampler.record();
     }
 
-    pub unsafe fn reset_timestamper(
-        &mut self,
-        device: &ash::Device,
-        command_buffer: vk::CommandBuffer,
-        timestamp_ticket: TimestampPairTicket,
-    ) {
-        unsafe {
-            self.gpu_timestamper
-                .record_reset_slots(device, command_buffer, timestamp_ticket);
-        }
-    }
-
     pub unsafe fn destroy(self, device: &ash::Device) {
         unsafe {
             self.gpu_timestamper.destroy(device);

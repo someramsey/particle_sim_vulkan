@@ -8,7 +8,7 @@ use crate::{
         particle_renderer::ParticleRenderer, rect_renderer::RectRenderer,
         renderer::CameraProjection, swapchain_context::SwapchainImageHandle,
     },
-    storage::{Storage, GRID_WIDTH, PARTICLE_BODY_RADIUS},
+    storage::{GRID_WIDTH, PARTICLE_BODY_RADIUS, Storage},
     timing::gpu_timestamper::{GpuTimestamper, TimestampCategoryTicket, TimestampPairTicket},
     vulkan_context::VulkanContext,
 };
@@ -54,12 +54,14 @@ impl SceneRenderer {
         timestamper: &mut GpuTimestamper,
         timestamp_ticket: TimestampPairTicket,
     ) {
-        timestamper.record_timestamp_begin(
-            device,
-            command_buffer,
-            timestamp_ticket,
-            self.timing_category,
-        );
+        unsafe {
+            timestamper.record_timestamp_begin(
+                device,
+                command_buffer,
+                timestamp_ticket,
+                self.timing_category,
+            );
+        }
 
         let color_attachments = [vk::RenderingAttachmentInfo::default()
             .image_view(swapchain_image_slot.image_view)
@@ -111,12 +113,14 @@ impl SceneRenderer {
 
         unsafe { device.cmd_end_rendering(command_buffer) };
 
-        timestamper.record_timestamp_end(
-            device,
-            command_buffer,
-            timestamp_ticket,
-            self.timing_category,
-        );
+        unsafe {
+            timestamper.record_timestamp_end(
+                device,
+                command_buffer,
+                timestamp_ticket,
+                self.timing_category,
+            );
+        }
     }
 
     pub fn create_scene_pipeline(

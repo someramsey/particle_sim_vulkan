@@ -268,8 +268,11 @@ impl Renderer {
         }
 
         unsafe {
-            self.profiler
-                .reset_timestamper(device, frame.command_buffer, frame.timestamp_ticket);
+            self.profiler.gpu_timestamper.record_reset_slots(
+                device,
+                frame.command_buffer,
+                frame.timestamp_ticket,
+            );
         }
 
         Self::transition_to_attachment(
