@@ -5,7 +5,7 @@ use glam::{UVec2, Vec2};
 use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    graphics::swapchain_context::{SwapchainContext, SwapchainImageHandle},
+    renderer::swapchain_context::{SwapchainContext, SwapchainImageHandle},
 };
 
 pub struct Presenter {

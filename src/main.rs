@@ -1,12 +1,11 @@
-mod buffer_manager;
-
 mod app;
+mod buffer_manager;
 mod camera;
 mod compute;
 mod device_context;
 mod device_destructible;
-mod graphics;
 mod gui;
+mod renderer;
 mod shader_file;
 mod storage;
 mod timing;

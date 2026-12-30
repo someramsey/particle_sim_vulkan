@@ -1,5 +1,3 @@
-use ash::vk;
-
 use crate::{
     app::AppState,
     device_context::DeviceContext,

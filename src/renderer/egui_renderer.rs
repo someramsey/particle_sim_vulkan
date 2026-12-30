@@ -4,7 +4,7 @@ use std::{collections::VecDeque, sync::Arc};
 use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    graphics::renderer::IN_FLIGHT_FRAME_COUNT,
+    renderer::IN_FLIGHT_FRAME_COUNT,
     timing::gpu_timestamper::{GpuTimestamper, TimestampCategoryTicket, TimestampPairTicket},
 };
 

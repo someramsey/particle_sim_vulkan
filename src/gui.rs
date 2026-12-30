@@ -11,7 +11,7 @@ use winit::{event::WindowEvent, window::Window};
 
 use crate::{
     app::AppState,
-    graphics::renderer::Renderer,
+    renderer::Renderer,
     gui::{
         debug_window::DebugWindow, time_controls_tray::TimeControlsTray, tools::ToolsTray,
         world_generation_modal::WorldGenerationModal,

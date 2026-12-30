@@ -1,7 +1,7 @@
 use ash::{khr, prelude::VkResult, vk};
 use glam::UVec2;
 
-use crate::{device_context::DeviceContext, graphics::renderer::COLOR_RANGE};
+use crate::{device_context::DeviceContext, renderer::COLOR_RANGE};
 
 #[derive(Copy, Clone)]
 pub struct SwapchainImageHandle {

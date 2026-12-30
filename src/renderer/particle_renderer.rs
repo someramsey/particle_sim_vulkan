@@ -3,10 +3,10 @@ use ash::vk;
 use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    graphics::{renderer::CameraProjection, scene_renderer::SceneRenderer},
+    renderer::{CameraProjection, scene_renderer::SceneRenderer},
     shader_file::include_shader_file,
     storage::{
-        Storage, CELL_CAPACITY, PARTICLE_BODY_RADIUS, PARTICLE_POLES_AMOUNT, PARTICLE_TYPE_AMOUNT,
+        CELL_CAPACITY, PARTICLE_BODY_RADIUS, PARTICLE_POLES_AMOUNT, PARTICLE_TYPE_AMOUNT, Storage,
         TOTAL_CAPACITY,
     },
 };

@@ -1,3 +1,13 @@
+pub mod debug_renderer;
+pub mod egui_renderer;
+mod frame_in_flight_carousel;
+mod particle_renderer;
+mod presenter;
+mod profiler;
+mod rect_renderer;
+mod scene_renderer;
+mod swapchain_context;
+
 use std::{cell::Cell, sync::Arc};
 
 use crate::{
@@ -5,7 +15,7 @@ use crate::{
     camera::Camera,
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    graphics::{
+    renderer::{
         egui_renderer::EguiRenderer, frame_in_flight_carousel::FrameInFlightCarousel,
         presenter::Presenter, profiler::Profiler, scene_renderer::SceneRenderer,
         swapchain_context::SwapchainImageHandle,

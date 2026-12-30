@@ -11,7 +11,7 @@ use winit::{
 use crate::{
     buffer_manager::BufferManager, camera::Camera, compute::processor::Processor,
     device_context::DeviceContext, device_destructible::DeviceDestructible,
-    graphics::renderer::Renderer, gui::Gui, storage::Storage, timing::ticker::Ticker,
+    renderer::Renderer, gui::Gui, storage::Storage, timing::ticker::Ticker,
     vulkan_context::VulkanContext,
 };
 

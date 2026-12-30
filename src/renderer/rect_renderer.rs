@@ -4,7 +4,7 @@ use glam::{Vec2, Vec3};
 use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    graphics::{renderer::CameraProjection, scene_renderer::SceneRenderer},
+    renderer::{CameraProjection, scene_renderer::SceneRenderer},
     shader_file::include_shader_file,
 };
 

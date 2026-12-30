@@ -3,7 +3,7 @@ use ash::vk;
 use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    graphics::renderer::IN_FLIGHT_FRAME_COUNT,
+    renderer::IN_FLIGHT_FRAME_COUNT,
     timing::gpu_timestamper::{GpuTimestamperLayout, TimestampPairTicket},
 };
 

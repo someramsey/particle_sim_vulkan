@@ -4,9 +4,9 @@ use glam::{Vec2, Vec3};
 use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    graphics::{
+    renderer::{
         particle_renderer::ParticleRenderer, rect_renderer::RectRenderer,
-        renderer::CameraProjection, swapchain_context::SwapchainImageHandle,
+        CameraProjection, swapchain_context::SwapchainImageHandle,
     },
     storage::{GRID_WIDTH, PARTICLE_BODY_RADIUS, Storage},
     timing::gpu_timestamper::{GpuTimestamper, TimestampCategoryTicket, TimestampPairTicket},
