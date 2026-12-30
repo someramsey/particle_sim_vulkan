@@ -160,7 +160,7 @@ impl Physics {
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
 
         unsafe {
-            timestamper.timestamp_begin(
+            timestamper.record_timestamp_begin(
                 device,
                 command_buffer,
                 timestamp_ticket,
@@ -192,7 +192,7 @@ impl Physics {
 
             device.cmd_dispatch(command_buffer, GRID_CELLS * GRID_CELLS, 1, 1);
 
-            timestamper.timestamp_end(
+            timestamper.record_timestamp_end(
                 device,
                 command_buffer,
                 timestamp_ticket,

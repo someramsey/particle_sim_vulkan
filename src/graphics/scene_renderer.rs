@@ -54,7 +54,7 @@ impl SceneRenderer {
         timestamper: &mut GpuTimestamper,
         timestamp_ticket: TimestampPairTicket,
     ) {
-        timestamper.timestamp_begin(
+        timestamper.record_timestamp_begin(
             device,
             command_buffer,
             timestamp_ticket,
@@ -111,7 +111,7 @@ impl SceneRenderer {
 
         unsafe { device.cmd_end_rendering(command_buffer) };
 
-        timestamper.timestamp_end(
+        timestamper.record_timestamp_end(
             device,
             command_buffer,
             timestamp_ticket,

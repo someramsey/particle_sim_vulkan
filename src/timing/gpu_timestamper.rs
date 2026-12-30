@@ -138,7 +138,7 @@ impl GpuTimestamper {
         }))
     }
 
-    pub fn timestamp_begin(
+    pub unsafe fn record_timestamp_begin(
         &self,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
@@ -159,7 +159,7 @@ impl GpuTimestamper {
         }
     }
 
-    pub fn timestamp_end(
+    pub unsafe fn record_timestamp_end(
         &self,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
@@ -181,7 +181,7 @@ impl GpuTimestamper {
     }
 
     //needs to be called once per CommandBuffer
-    pub fn collect(&mut self, device: &ash::Device, ticket: TimestampPairTicket) {
+    pub unsafe fn collect(&mut self, device: &ash::Device, ticket: TimestampPairTicket) {
         let Self(Some(state)) = self else {
             return;
         };
@@ -209,7 +209,7 @@ impl GpuTimestamper {
         }
     }
 
-    pub fn reset_slots(
+    pub unsafe fn record_reset_slots(
         &self,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,

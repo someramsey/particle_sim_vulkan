@@ -7,8 +7,8 @@ use crate::{
     timing::{
         cpu_time_sampler::TimeSampler,
         gpu_timestamper::{
-            GpuTimestamper, GpuTimestamperLayout, GpuTimingCategory, TimestampPairTicket,
-            TimestampCategoryTicket,
+            GpuTimestamper, GpuTimestamperLayout, GpuTimingCategory, TimestampCategoryTicket,
+            TimestampPairTicket,
         },
         rolling_average::RollingAverage,
         window_average::SampleWindowAverage,
@@ -47,21 +47,25 @@ impl Profiler {
         timestamp_ticket: TimestampPairTicket,
         app_state: &mut AppState,
     ) {
-        self.gpu_timestamper.collect(device, timestamp_ticket);
+        unsafe {
+            self.gpu_timestamper.collect(device, timestamp_ticket);
+        }
 
         app_state.timing_stats.physics_ms = self.physics_category.record(&self.gpu_timestamper);
 
         app_state.timing_stats.compute_interval_ms = self.frame_time_sampler.record();
     }
 
-    pub fn reset_timestamper(
+    pub unsafe fn reset_timestamper(
         &mut self,
         device: &ash::Device,
         command_buffer: vk::CommandBuffer,
         timestamp_ticket: TimestampPairTicket,
     ) {
-        self.gpu_timestamper
-            .reset_slots(device, command_buffer, timestamp_ticket);
+        unsafe {
+            self.gpu_timestamper
+                .record_reset_slots(device, command_buffer, timestamp_ticket);
+        }
     }
 
     pub unsafe fn destroy(self, device: &ash::Device) {

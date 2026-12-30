@@ -267,8 +267,10 @@ impl Renderer {
                 .expect("failed to begin the renderer command buffer");
         }
 
-        self.profiler
-            .reset_timestamper(device, frame.command_buffer, frame.timestamp_ticket);
+        unsafe {
+            self.profiler
+                .reset_timestamper(device, frame.command_buffer, frame.timestamp_ticket);
+        }
 
         Self::transition_to_attachment(
             device_context,

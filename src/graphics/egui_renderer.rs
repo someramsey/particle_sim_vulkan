@@ -115,12 +115,14 @@ impl EguiRenderer {
         timestamp_ticket: TimestampPairTicket,
     ) {
         if let Some(frame) = &self.frame {
-            timestamper.timestamp_begin(
-                device,
-                command_buffer,
-                timestamp_ticket,
-                self.timing_category,
-            );
+            unsafe {
+                timestamper.record_timestamp_begin(
+                    device,
+                    command_buffer,
+                    timestamp_ticket,
+                    self.timing_category,
+                );
+            }
 
             unsafe {
                 let color_attachments = [vk::RenderingAttachmentInfo::default()
@@ -148,12 +150,14 @@ impl EguiRenderer {
 
             unsafe { device.cmd_end_rendering(command_buffer) };
 
-            timestamper.timestamp_end(
-                device,
-                command_buffer,
-                timestamp_ticket,
-                self.timing_category,
-            );
+            unsafe {
+                timestamper.record_timestamp_end(
+                    device,
+                    command_buffer,
+                    timestamp_ticket,
+                    self.timing_category,
+                );
+            }
         }
     }
 }
