@@ -15,8 +15,9 @@ use crate::{
     vulkan_context::VulkanContext,
 };
 
-const SIMULATION_FPS: f64 = 480.0;
-const RENDER_FPS: f64 = 120.0;
+const DEFAULT_SIMULATION_FPS: f64 = 480.0;
+const DEFAULT_RENDER_FPS: f64 = 120.0;
+const GUI_FPS: f64 = 30.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum ToolSelection {
@@ -48,8 +49,8 @@ pub struct TimingStats {
 impl TimingStats {
     pub fn new() -> Self {
         Self {
-            render_target_fps: RENDER_FPS,
-            simulation_target_fps: SIMULATION_FPS,
+            render_target_fps: DEFAULT_RENDER_FPS,
+            simulation_target_fps: DEFAULT_SIMULATION_FPS,
             compute_interval_ms: None,
             physics_ms: None,
             render_interval_ms: None,
@@ -128,6 +129,7 @@ pub struct App {
 
     render_ticker: Ticker,
     simulation_ticker: Ticker,
+    gui_ticker: Ticker,
 
     window: Rc<Window>,
 }
@@ -209,6 +211,7 @@ impl App {
             vulkan_context,
             render_ticker: Ticker::new(),
             simulation_ticker: Ticker::new(),
+            gui_ticker: Ticker::new(),
             direction: Direction::Forward,
         }
     }
@@ -344,7 +347,9 @@ impl App {
     }
 
     pub fn update(&mut self, event_loop: &ActiveEventLoop) {
-        self.gui.run(&mut self.state, &mut self.renderer);
+        if self.gui_ticker.is_due(GUI_FPS) {
+            self.gui.run(&mut self.state, &mut self.renderer);
+        }
 
         if self
             .simulation_ticker
