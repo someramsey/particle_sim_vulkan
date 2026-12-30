@@ -2,28 +2,14 @@ use ash::vk;
 
 use crate::{
     app::{AppState, ToolSelection},
+    buffer_manager::Buffer,
     compute::{force_tool::ForceTool, physics::Physics, profiler::Profiler},
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    storage::{Storage, GRID_WIDTH},
+    storage::{GRID_WIDTH, PingPongGroup, Storage},
     timing::gpu_timestamper::{GpuTimestamperLayout, TimestampPairTicket},
     vulkan_context::VulkanContext,
 };
-
-#[derive(Copy, Clone)]
-pub enum Direction {
-    Forward,
-    Backward,
-}
-
-impl Direction {
-    pub fn invert(self) -> Self {
-        match self {
-            Direction::Forward => Direction::Backward,
-            Direction::Backward => Direction::Forward,
-        }
-    }
-}
 
 pub struct Processor {
     command_pool: vk::CommandPool,
@@ -31,10 +17,7 @@ pub struct Processor {
     timestamp_ticket: TimestampPairTicket,
     is_done_fence: vk::Fence,
 
-    step_in_flight: bool,
     profiler: Profiler,
-
-    pub direction: Direction,
 
     pub physics: Physics,
     force_tool: ForceTool,
@@ -95,8 +78,6 @@ impl Processor {
             command_pool,
             command_buffer,
             is_done_fence,
-            direction: Direction::Forward,
-            step_in_flight: false,
             profiler,
             timestamp_ticket,
             physics,
@@ -104,32 +85,27 @@ impl Processor {
         }
     }
 
+    pub fn has_completed_step(&self, device_context: &DeviceContext) -> bool {
+        let device = &device_context.logical_device;
+
+        unsafe {
+            device
+                .get_fence_status(self.is_done_fence)
+                .expect("failed to query the processor fence status")
+        }
+    }
+
     //TODO: implement chunking
     pub fn step(
         &mut self,
         device_context: &DeviceContext,
-        storage: &Storage,
         app_state: &mut AppState,
+        migrations_buffer: &Buffer,
+        source_particles_set: &PingPongGroup,
+        target_particles_set: &PingPongGroup,
+        fixed_set: vk::DescriptorSet,
     ) {
         let device = &device_context.logical_device;
-
-        unsafe {
-            let is_done = device
-                .get_fence_status(self.is_done_fence)
-                .expect("failed to query the processor fence status");
-
-            if is_done {
-                device
-                    .reset_fences(&[self.is_done_fence])
-                    .expect("failed to reset the processor fence");
-            } else {
-                return;
-            }
-        };
-
-        if self.step_in_flight {
-            self.direction = self.direction.invert();
-        }
 
         self.profiler
             .record(device, self.timestamp_ticket, app_state);
@@ -141,14 +117,10 @@ impl Processor {
             device
                 .begin_command_buffer(self.command_buffer, &info)
                 .expect("failed to begin the processor command buffer");
+
             {
                 self.profiler
                     .reset_timestamper(device, self.command_buffer, self.timestamp_ticket);
-
-                let (source_group, target_group) = match self.direction {
-                    Direction::Forward => (&storage.group_a, &storage.group_b),
-                    Direction::Backward => (&storage.group_b, &storage.group_a),
-                };
 
                 VulkanContext::record_memory_barrier(
                     device,
@@ -165,7 +137,11 @@ impl Processor {
                     ),
                 );
 
-                self.prefill(storage, device, target_group);
+                self.prefill(
+                    device,
+                    migrations_buffer,
+                    &target_particles_set.cell_populations_buffer,
+                );
 
                 VulkanContext::record_memory_barrier(
                     device,
@@ -186,8 +162,8 @@ impl Processor {
                     self.command_buffer,
                     &mut self.profiler.gpu_timestamper,
                     self.timestamp_ticket,
-                    storage.fixed_set,
-                    source_group.descriptor_set,
+                    fixed_set,
+                    source_particles_set.descriptor_set,
                 );
 
                 if app_state.using_tool {
@@ -205,7 +181,7 @@ impl Processor {
                         ),
                     );
 
-                    self.apply_tools(app_state, device, source_group);
+                    self.apply_tools(app_state, device, &source_particles_set);
                 }
             }
 
@@ -214,25 +190,28 @@ impl Processor {
                 .expect("failed to end processor command buffer");
 
             let command_buffers = [self.command_buffer];
-            let submit = vk::SubmitInfo::default().command_buffers(&command_buffers);
+            let submit_info = vk::SubmitInfo::default().command_buffers(&command_buffers);
+
             device
-                .queue_submit(device_context.queue, &[submit], self.is_done_fence)
+                .reset_fences(&[self.is_done_fence])
+                .expect("failed to reset the processor fence");
+
+            device
+                .queue_submit(device_context.queue, &[submit_info], self.is_done_fence)
                 .expect("failed to submit the processor command buffer");
         }
-
-        self.step_in_flight = true;
     }
 
     fn prefill(
         &mut self,
-        storage: &Storage,
         device: &ash::Device,
-        target_group: &crate::storage::PingPongGroup,
+        migrations_buffer: &Buffer,
+        cell_populations_buffer: &Buffer,
     ) {
         unsafe {
             device.cmd_fill_buffer(
                 self.command_buffer,
-                target_group.cell_populations_buffer.handle,
+                cell_populations_buffer.handle,
                 0,
                 vk::WHOLE_SIZE,
                 0,
@@ -240,7 +219,7 @@ impl Processor {
 
             device.cmd_fill_buffer(
                 self.command_buffer,
-                storage.migrations.handle,
+                migrations_buffer.handle,
                 0,
                 vk::WHOLE_SIZE,
                 0,
@@ -252,7 +231,7 @@ impl Processor {
         &mut self,
         app_state: &mut AppState,
         device: &ash::Device,
-        source_group: &crate::storage::PingPongGroup,
+        source_group: &PingPongGroup,
     ) {
         let position = app_state.tool_position;
         if position.x < 0.0

@@ -9,15 +9,9 @@ use winit::{
 };
 
 use crate::{
-    buffer_manager::BufferManager,
-    camera::Camera,
-    compute::processor::{Direction, Processor},
-    device_context::DeviceContext,
-    device_destructible::DeviceDestructible,
-    graphics::renderer::Renderer,
-    gui::Gui,
-    storage::Storage,
-    timing::ticker::Ticker,
+    buffer_manager::BufferManager, camera::Camera, compute::processor::Processor,
+    device_context::DeviceContext, device_destructible::DeviceDestructible,
+    graphics::renderer::Renderer, gui::Gui, storage::Storage, timing::ticker::Ticker,
     vulkan_context::VulkanContext,
 };
 
@@ -102,12 +96,29 @@ impl AppState {
     }
 }
 
+#[derive(Copy, Clone)]
+pub enum Direction {
+    Forward,
+    Backward,
+}
+
+impl Direction {
+    pub fn invert(self) -> Self {
+        match self {
+            Direction::Forward => Direction::Backward,
+            Direction::Backward => Direction::Forward,
+        }
+    }
+}
+
 pub struct App {
     state: AppState,
 
     renderer: Renderer,
     processor: Processor,
     gui: Gui,
+
+    direction: Direction,
 
     storage: Storage,
     buffer_manager: BufferManager,
@@ -198,6 +209,7 @@ impl App {
             vulkan_context,
             render_ticker: Ticker::new(),
             simulation_ticker: Ticker::new(),
+            direction: Direction::Forward,
         }
     }
 
@@ -290,20 +302,35 @@ impl App {
     }
 
     fn step_simulation(&mut self) {
+        if !self.processor.has_completed_step(&self.device_context) {
+            return;
+        }
+
         if self.state.using_tool {
             self.state.tool_position = self
                 .renderer
                 .screen_to_world(self.state.mouse_position, &self.state.camera);
         }
 
-        self.processor
-            .step(&self.device_context, &self.storage, &mut self.state);
+        let (source_group, target_group) = match self.direction {
+            Direction::Forward => (&self.storage.group_a, &self.storage.group_b),
+            Direction::Backward => (&self.storage.group_b, &self.storage.group_a),
+        };
+
+        self.processor.step(
+            &self.device_context,
+            &mut self.state,
+            &self.storage.migrations,
+            &source_group,
+            &target_group,
+            self.storage.fixed_set,
+        );
+
+        self.direction = self.direction.invert();
     }
 
     fn update_render(&mut self) {
-        self.gui.run(&mut self.state, &mut self.renderer);
-
-        let particles_set = match self.processor.direction {
+        let particles_set = match self.direction {
             Direction::Forward => self.storage.group_a.descriptor_set,
             Direction::Backward => self.storage.group_b.descriptor_set,
         };
@@ -317,6 +344,8 @@ impl App {
     }
 
     pub fn update(&mut self, event_loop: &ActiveEventLoop) {
+        self.gui.run(&mut self.state, &mut self.renderer);
+
         if self
             .simulation_ticker
             .is_due(self.state.timing_stats.simulation_target_fps)
