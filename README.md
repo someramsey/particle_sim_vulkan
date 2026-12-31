@@ -4,6 +4,8 @@ This is a Vulkan based particle simulator written in Rust and GLSL.
 
 A particle has a core and several interaction poles around it, which are meant to represent the valence slots of an atom. You can define several particle types and configure the interaction between every single pole of every single type. 
 
+https://github.com/user-attachments/assets/b386a603-24c6-4ff3-95de-ec65dedd647f
+
 ## Building
 
 To build the project you need the following:
