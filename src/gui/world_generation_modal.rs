@@ -1,6 +1,7 @@
 use crate::{
     gui,
-    storage::{GRID_CELLS_LIMITS, PARTICLE_TYPE_LIMITS},
+    simulation::{CELL_WIDTH, GRID_CELLS_LIMITS, PARTICLE_TYPE_LIMITS},
+    simulator::Simulator,
 };
 
 pub struct WorldGenerationModal {
@@ -14,13 +15,13 @@ impl WorldGenerationModal {
     pub fn new() -> Self {
         Self {
             visible: false,
-            world_size: 128,
-            particle_count: 1024,
+            world_size: 32,
+            particle_count: 4096,
             particle_type_count: 2,
         }
     }
 
-    pub fn draw(&mut self, ctx: &egui::Context) {
+    pub fn draw(&mut self, ctx: &egui::Context, simulator: &mut Simulator) {
         if !self.visible {
             return;
         }
@@ -69,7 +70,15 @@ impl WorldGenerationModal {
                 );
 
                 if generate {
-                } else if cancel {
+                    simulator.generate_world(
+                        self.world_size,
+                        self.particle_count,
+                        self.particle_type_count,
+                    );
+                    self.visible = false;
+                }
+
+                if cancel {
                     self.visible = false;
                 }
             });
@@ -82,8 +91,9 @@ impl WorldGenerationModal {
     }
 
     fn density_input(ui: &mut egui::Ui, particle_count: &mut u32, world_size: u32) {
-        let cells = (world_size as f64).powi(2);
-        let mut density = *particle_count as f64 / cells * 100.0;
+        let world_width = world_size as f64 * CELL_WIDTH as f64;
+        let world_area = world_width.powi(2);
+        let mut density = *particle_count as f64 / world_area * 100.0;
 
         ui.label("Density");
 
@@ -97,7 +107,7 @@ impl WorldGenerationModal {
         );
 
         if response.changed() {
-            *particle_count = (density / 100.0 * cells).round() as u32;
+            *particle_count = (density / 100.0 * world_area).round() as u32;
         }
     }
 }

@@ -1,6 +1,5 @@
-use ash::khr;
-use glam::{UVec2, Vec2};
-use std::{cmp::min, rc::Rc, sync::Arc};
+use glam::Vec2;
+use std::{cmp::min, rc::Rc};
 use winit::{
     event::{MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow},
@@ -8,12 +7,7 @@ use winit::{
     window::Window,
 };
 
-use crate::{
-    buffer_manager::BufferManager, camera::Camera, compute::processor::Processor,
-    device_context::DeviceContext, device_destructible::DeviceDestructible,
-    renderer::Renderer, gui::Gui, storage::Storage, timing::ticker::Ticker,
-    vulkan_context::VulkanContext,
-};
+use crate::{gui::Gui, simulator::Simulator, timing::ticker::Ticker};
 
 const DEFAULT_SIMULATION_FPS: f64 = 480.0;
 const DEFAULT_RENDER_FPS: f64 = 120.0;
@@ -24,13 +18,6 @@ pub enum ToolSelection {
     None,
     Repel,
     Attract,
-}
-
-#[derive(Clone, Copy)]
-pub enum TimeFlow {
-    Paused,
-    Running,
-    Step,
 }
 
 #[derive(Clone)]
@@ -61,17 +48,15 @@ impl TimingStats {
 }
 
 pub struct AppState {
-    pub camera: Camera,
-    pub time_flow: TimeFlow,
-
+    pub is_in_modal: bool,
     pub panning: bool,
     pub using_tool: bool,
 
     pub mouse_position: Vec2,
     pub minimized: bool,
 
-    pub tool_position: Vec2,
     pub tool_selection: ToolSelection,
+    pub tool_position: Vec2,
     pub tool_strength: f32,
     pub tool_size: f32,
 
@@ -81,55 +66,29 @@ pub struct AppState {
 impl AppState {
     pub fn new() -> Self {
         Self {
+            is_in_modal: false,
             mouse_position: Vec2::ZERO,
             panning: false,
             using_tool: false,
-            time_flow: TimeFlow::Paused,
             minimized: false,
             tool_selection: ToolSelection::None,
             tool_strength: 10.0,
             tool_size: 20.0,
 
             tool_position: Vec2::ZERO,
-            camera: Camera::new(),
             timing_stats: TimingStats::new(),
-        }
-    }
-}
-
-#[derive(Copy, Clone)]
-pub enum Direction {
-    Forward,
-    Backward,
-}
-
-impl Direction {
-    pub fn invert(self) -> Self {
-        match self {
-            Direction::Forward => Direction::Backward,
-            Direction::Backward => Direction::Forward,
         }
     }
 }
 
 pub struct App {
     state: AppState,
-
-    renderer: Renderer,
-    processor: Processor,
+    simulator: Simulator,
     gui: Gui,
 
-    direction: Direction,
-
-    storage: Storage,
-    buffer_manager: BufferManager,
-    device_context: DeviceContext,
-
-    vulkan_context: VulkanContext,
-
-    render_ticker: Ticker,
-    simulation_ticker: Ticker,
     gui_ticker: Ticker,
+    renderer_ticker: Ticker,
+    processor_ticker: Ticker,
 
     window: Rc<Window>,
 }
@@ -145,74 +104,20 @@ impl App {
             .window_handle()
             .expect("window must provide a window handle")
             .as_raw();
+        let window_size = window.inner_size();
 
         let gui = Gui::new(window.clone());
 
-        let instance_extensions = ash_window::enumerate_required_extensions(display_handle)
-            .expect("Failed to enumerate required extensions for window surface");
-
-        let vulkan_context = VulkanContext::new(instance_extensions);
-
-        let surface_loader =
-            khr::surface::Instance::new(&vulkan_context.entry, &vulkan_context.instance);
-
-        let surface = unsafe {
-            ash_window::create_surface(
-                &vulkan_context.entry,
-                &vulkan_context.instance,
-                display_handle,
-                window_handle,
-                None,
-            )
-            .expect("Failed to create surface")
-        };
-
-        let device_context =
-            unsafe { DeviceContext::create(&vulkan_context.instance, &surface_loader, surface) };
-
-        let allocator = unsafe {
-            Arc::new(
-                vk_mem::Allocator::new(vk_mem::AllocatorCreateInfo::new(
-                    &vulkan_context.instance,
-                    &device_context.logical_device,
-                    device_context.physical_device,
-                ))
-                .expect("Failed to create allocator"),
-            )
-        };
-
-        let mut buffer_manager = BufferManager::new(allocator.clone());
-
-        let storage = Storage::new(&device_context, &mut buffer_manager);
-
-        let window_size = window.inner_size();
-
-        let renderer = Renderer::new(
-            &vulkan_context.instance,
-            &device_context,
-            surface_loader,
-            surface,
-            &storage,
-            allocator,
-            UVec2::new(window_size.width, window_size.height),
-        );
-
-        let processor = Processor::new(&device_context, &storage);
+        let simulator = Simulator::new(display_handle, window_handle, window_size);
 
         Self {
             state: AppState::new(),
+            simulator,
             gui,
-            window,
-            device_context,
-            buffer_manager,
-            storage,
-            renderer,
-            processor,
-            vulkan_context,
-            render_ticker: Ticker::new(),
-            simulation_ticker: Ticker::new(),
             gui_ticker: Ticker::new(),
-            direction: Direction::Forward,
+            processor_ticker: Ticker::new(),
+            renderer_ticker: Ticker::new(),
+            window,
         }
     }
 
@@ -224,9 +129,8 @@ impl App {
             WindowEvent::CloseRequested => event_loop.exit(),
 
             WindowEvent::Resized(new_size) => {
-                let new_window_size = UVec2::new(new_size.width, new_size.height);
-                self.renderer.presenter.set_window_size(new_window_size);
-                self.state.minimized = new_window_size.x == 0 || new_window_size.y == 0;
+                self.simulator.renderer.presenter.set_window_size(new_size);
+                self.state.minimized = new_size.width == 0 || new_size.height == 0;
             }
 
             WindowEvent::MouseWheel { delta, .. } => {
@@ -243,7 +147,7 @@ impl App {
 
                     let factor = ZOOM_PER_NOTCH.powf(notches);
 
-                    self.zoom(self.state.mouse_position, factor);
+                    self.simulator.zoom(self.state.mouse_position, factor);
                 }
             }
 
@@ -252,7 +156,7 @@ impl App {
                 let new_mouse_position = Vec2::new(position.x as f32, position.y as f32);
 
                 if self.state.panning {
-                    self.pan(old_mouse_position, new_mouse_position);
+                    self.simulator.pan(old_mouse_position, new_mouse_position);
                 }
 
                 self.state.mouse_position = new_mouse_position;
@@ -279,129 +183,39 @@ impl App {
         }
     }
 
-    fn zoom(&mut self, mouse_position: Vec2, delta: f32) {
-        let before = self
-            .renderer
-            .screen_to_world(mouse_position, &self.state.camera);
-
-        self.state.camera.zoom_by(delta);
-
-        let after = self
-            .renderer
-            .screen_to_world(mouse_position, &self.state.camera);
-
-        self.state.camera.pan(before - after);
-    }
-
-    fn pan(&mut self, old_mouse_position: Vec2, new_mouse_position: Vec2) {
-        let before = self
-            .renderer
-            .screen_to_world(old_mouse_position, &self.state.camera);
-        let after = self
-            .renderer
-            .screen_to_world(new_mouse_position, &self.state.camera);
-
-        self.state.camera.pan(before - after);
-    }
-
-    fn step_simulation(&mut self) {
-        if !self.processor.has_completed_step(&self.device_context) {
-            return;
-        }
-
-        if self.state.using_tool {
-            self.state.tool_position = self
-                .renderer
-                .screen_to_world(self.state.mouse_position, &self.state.camera);
-        }
-
-        let (source_group, target_group) = match self.direction {
-            Direction::Forward => (&self.storage.group_a, &self.storage.group_b),
-            Direction::Backward => (&self.storage.group_b, &self.storage.group_a),
-        };
-
-        self.processor.step(
-            &self.device_context,
-            &mut self.state,
-            &self.storage.migrations,
-            &source_group,
-            &target_group,
-            self.storage.fixed_set,
-        );
-
-        self.direction = self.direction.invert();
-    }
-
-    fn update_render(&mut self) {
-        let particles_set = match self.direction {
-            Direction::Forward => self.storage.group_a.descriptor_set,
-            Direction::Backward => self.storage.group_b.descriptor_set,
-        };
-
-        self.renderer.step(
-            &self.device_context,
-            particles_set,
-            self.storage.fixed_set,
-            &mut self.state,
-        );
-    }
-
     pub fn update(&mut self, event_loop: &ActiveEventLoop) {
         if self.gui_ticker.is_due(GUI_FPS) {
-            self.gui.run(&mut self.state, &mut self.renderer);
+            self.gui.run(&mut self.state, &mut self.simulator);
         }
 
         if self
-            .simulation_ticker
+            .processor_ticker
             .is_due(self.state.timing_stats.simulation_target_fps)
         {
-            match self.state.time_flow {
-                TimeFlow::Running => self.step_simulation(),
-                TimeFlow::Step => {
-                    self.step_simulation();
-                    self.state.time_flow = TimeFlow::Paused;
-                }
-                _ => {}
-            }
+            self.simulator.advance(&mut self.state);
         }
 
-        if !self.state.minimized
-            && self
-                .render_ticker
-                .is_due(self.state.timing_stats.render_target_fps)
+        if self
+            .renderer_ticker
+            .is_due(self.state.timing_stats.render_target_fps)
+            && !self.state.minimized
         {
-            self.update_render();
+            self.simulator.render(&mut self.state);
         }
 
         let wake = if self.state.minimized {
-            self.simulation_ticker.next_tick()
+            self.processor_ticker.next_tick()
         } else {
             min(
-                self.simulation_ticker.next_tick(),
-                self.render_ticker.next_tick(),
+                self.processor_ticker.next_tick(),
+                self.renderer_ticker.next_tick(),
             )
         };
 
         event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
     }
 
-    pub fn destroy(mut self) {
-        let device = &self.device_context.logical_device;
-
-        unsafe {
-            if let Err(err) = device.device_wait_idle() {
-                eprintln!("device_wait_idle failed: {err}");
-            }
-
-            self.processor.destroy(device);
-            self.renderer.destroy(device);
-
-            self.storage
-                .destroy(&self.device_context, &mut self.buffer_manager);
-            self.buffer_manager.destroy();
-            self.device_context.destroy();
-
-            self.vulkan_context.destroy();
-        }
+    pub fn destroy(self) {
+        self.simulator.destroy();
     }
 }

@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use crate::{app::TimeFlow, gui};
+use crate::{app::AppState, gui, simulation::TimeFlow};
 
 const PLAY_PAUSE_SHORTCUT: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::Space);
@@ -18,36 +18,39 @@ impl TimeControlsTray {
         Self { last_action: None }
     }
 
-    pub fn draw(&mut self, ctx: &egui::Context, state: &mut TimeFlow) {
+    pub fn draw(&mut self, ctx: &egui::Context, app_state: &AppState, time_flow: &mut TimeFlow) {
         egui::Area::new(egui::Id::new("time_controls"))
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -10.0])
             .show(ctx, |ui| {
                 ui.vertical_centered(|ui| {
                     self.notice_pill(ui);
-                    self.mode_selection_tray(ui, state);
+                    self.mode_selection_tray(ui, app_state, time_flow);
                 });
             });
     }
 
-    fn mode_selection_tray(&mut self, ui: &mut egui::Ui, state: &mut TimeFlow) {
-        egui::Frame::popup(ui.style()).show(ui, |ui| self.mode_selection_buttons(ui, state));
-    }
+    fn mode_selection_tray(
+        &mut self,
+        ui: &mut egui::Ui,
+        app_state: &AppState,
+        time_flow: &mut TimeFlow,
+    ) {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let running = matches!(time_flow, TimeFlow::Running);
 
-    fn mode_selection_buttons(&mut self, ui: &mut egui::Ui, state: &mut TimeFlow) {
-        ui.horizontal(|ui| {
-            let running = matches!(state, TimeFlow::Running);
+                if self.mode_selection_button(ui, !running, "⏵", "Resume", PLAY_PAUSE_SHORTCUT) {
+                    self.select_mode(app_state, time_flow, TimeFlow::Running);
+                }
 
-            if self.mode_selection_button(ui, !running, "⏵", "Resume", PLAY_PAUSE_SHORTCUT) {
-                self.select_mode(state, TimeFlow::Running);
-            }
+                if self.mode_selection_button(ui, running, "⏸", "Pause", PLAY_PAUSE_SHORTCUT) {
+                    self.select_mode(app_state, time_flow, TimeFlow::Paused);
+                }
 
-            if self.mode_selection_button(ui, running, "⏸", "Pause", PLAY_PAUSE_SHORTCUT) {
-                self.select_mode(state, TimeFlow::Paused);
-            }
-
-            if self.mode_selection_button(ui, !running, "⏭", "Step", STEP_SHORTCUT) {
-                self.select_mode(state, TimeFlow::Step);
-            }
+                if self.mode_selection_button(ui, !running, "⏭", "Step", STEP_SHORTCUT) {
+                    self.select_mode(app_state, time_flow, TimeFlow::Step);
+                }
+            })
         });
     }
 
@@ -72,9 +75,16 @@ impl TimeControlsTray {
         clicked || shortcut_pressed
     }
 
-    fn select_mode(&mut self, state: &mut TimeFlow, new_state: TimeFlow) {
-        *state = new_state;
-        self.last_action = Some((new_state, Instant::now()));
+    fn select_mode(
+        &mut self,
+        app_state: &AppState,
+        current_time_flow: &mut TimeFlow,
+        new_time_flow: TimeFlow,
+    ) {
+        if *current_time_flow != new_time_flow && !app_state.is_in_modal {
+            *current_time_flow = new_time_flow;
+            self.last_action = Some((new_time_flow, Instant::now()));
+        }
     }
 
     fn notice_pill(&self, ui: &mut egui::Ui) {

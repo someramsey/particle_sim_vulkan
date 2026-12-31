@@ -1,13 +1,14 @@
 use ash::vk;
 
 use crate::{
+    camera::CameraProjection,
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    renderer::{CameraProjection, scene_renderer::SceneRenderer},
+    renderer::scene_renderer::SceneRenderer,
     shader_file::include_shader_file,
-    storage::{
-        CELL_CAPACITY, PARTICLE_BODY_RADIUS, PARTICLE_POLES_AMOUNT, PARTICLE_TYPE_AMOUNT, Storage,
-        TOTAL_CAPACITY,
+    simulation::{
+        CELL_CAPACITY, PARTICLE_BODY_RADIUS, PARTICLE_POLES_AMOUNT, PARTICLE_TYPE_AMOUNT,
+        Simulation,
     },
 };
 
@@ -32,10 +33,11 @@ pub struct ParticleRenderer {
 impl ParticleRenderer {
     pub fn new(
         device_context: &DeviceContext,
-        storage: &Storage,
+        fixed_layout: vk::DescriptorSetLayout,
+        ping_pong_layout: vk::DescriptorSetLayout,
         color_format: vk::Format,
     ) -> Self {
-        let set_layouts = [storage.fixed_layout, storage.ping_pong_layout];
+        let set_layouts = [fixed_layout, ping_pong_layout];
         let push_ranges = [vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)
             .size(size_of::<PushConstants>() as u32)
@@ -73,6 +75,7 @@ impl ParticleRenderer {
         command_buffer: vk::CommandBuffer,
         particle_set: vk::DescriptorSet,
         fixed_set: vk::DescriptorSet,
+        simulation: &Simulation,
     ) {
         unsafe {
             let push_constants = PushConstants {
@@ -109,7 +112,7 @@ impl ParticleRenderer {
                 &[],
             );
 
-            device.cmd_draw(command_buffer, 4, TOTAL_CAPACITY, 0, 0);
+            device.cmd_draw(command_buffer, 4, simulation.total_capacity, 0, 0);
         }
     }
 }

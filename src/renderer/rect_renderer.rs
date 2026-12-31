@@ -2,9 +2,8 @@ use ash::vk;
 use glam::{Vec2, Vec3};
 
 use crate::{
-    device_context::DeviceContext,
-    device_destructible::DeviceDestructible,
-    renderer::{CameraProjection, scene_renderer::SceneRenderer},
+    camera::CameraProjection, device_context::DeviceContext,
+    device_destructible::DeviceDestructible, renderer::scene_renderer::SceneRenderer,
     shader_file::include_shader_file,
 };
 

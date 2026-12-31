@@ -11,16 +11,17 @@ use winit::{event::WindowEvent, window::Window};
 
 use crate::{
     app::AppState,
-    renderer::Renderer,
     gui::{
         debug_window::DebugWindow, time_controls_tray::TimeControlsTray, tools::ToolsTray,
         world_generation_modal::WorldGenerationModal,
     },
+    simulation::TimeFlow,
+    simulator::Simulator,
 };
 
 const LOAD_SHORTCUT: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
-const EXPORT_SHORTCUT: egui::KeyboardShortcut =
+const SAVE_SHORTCUT: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::S);
 
 pub struct Gui {
@@ -67,7 +68,7 @@ impl Gui {
         }
     }
 
-    pub fn run(&mut self, app_state: &mut AppState, renderer: &mut Renderer) {
+    pub fn run(&mut self, app_state: &mut AppState, simulator: &mut Simulator) {
         let due = self.repaint_at.is_some_and(|t| Instant::now() >= t);
 
         if !self.dirty && !due {
@@ -76,7 +77,9 @@ impl Gui {
 
         let input = self.state.take_egui_input(&self.window);
         let context = self.context.clone();
-        let output = context.run(input, |ctx| self.draw(ctx, app_state));
+        let output = context.run(input, |ctx| {
+            self.draw(ctx, app_state, simulator, simulator.simulation.grid_width);
+        });
 
         self.state
             .handle_platform_output(&self.window, output.platform_output);
@@ -85,11 +88,13 @@ impl Gui {
             .context
             .tessellate(output.shapes, output.pixels_per_point);
 
-        renderer
+        simulator
+            .renderer
             .egui_renderer
             .deliver_textures_delta(output.textures_delta);
 
-        renderer
+        simulator
+            .renderer
             .egui_renderer
             .set_frame(primitives, output.pixels_per_point);
 
@@ -106,16 +111,25 @@ impl Gui {
         response
     }
 
-    fn draw(&mut self, ctx: &egui::Context, app_state: &mut AppState) {
-        self.world_generation_modal.draw(ctx);
+    fn draw(
+        &mut self,
+        ctx: &egui::Context,
+        app_state: &mut AppState,
+        simulator: &mut Simulator,
+        grid_width: f32,
+    ) {
+        self.world_generation_modal.draw(ctx, simulator);
 
-        self.top_bar(ctx);
+        self.top_bar(ctx, simulator);
         self.debug_window.draw(ctx, &mut app_state.timing_stats);
-        self.time_controls_tray.draw(ctx, &mut app_state.time_flow);
-        self.tools_tray.draw(ctx, app_state);
+        self.time_controls_tray
+            .draw(ctx, app_state, &mut simulator.simulation.time_flow);
+        self.tools_tray.draw(ctx, app_state, grid_width);
+
+        app_state.is_in_modal = self.world_generation_modal.visible;
     }
 
-    fn top_bar(&mut self, ctx: &egui::Context) {
+    fn top_bar(&mut self, ctx: &egui::Context, simulator: &mut Simulator) {
         egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
@@ -136,11 +150,16 @@ impl Gui {
                         clicked || shortcut_used
                     };
 
-                    if shortcut_button("Load", &LOAD_SHORTCUT) {}
-                    if shortcut_button("Export", &EXPORT_SHORTCUT) {}
+                    if shortcut_button("Load", &LOAD_SHORTCUT) {
+                        simulator.load_world();
+                    }
+                    if shortcut_button("Save", &SAVE_SHORTCUT) {
+                        simulator.save_world();
+                    }
 
                     if ui.button("Generate").clicked() {
                         self.world_generation_modal.visible = true;
+                        simulator.simulation.time_flow = TimeFlow::Paused;
                     }
                 });
 

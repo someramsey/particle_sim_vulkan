@@ -1,5 +1,4 @@
 use ash::{khr, prelude::VkResult, vk};
-use glam::UVec2;
 
 use crate::{device_context::DeviceContext, renderer::COLOR_RANGE};
 
@@ -25,7 +24,7 @@ impl SwapchainContext {
         surface_capabilities: &vk::SurfaceCapabilitiesKHR,
         surface_format: vk::SurfaceFormatKHR,
         present_mode: vk::PresentModeKHR,
-        window_size: UVec2,
+        window_size: winit::dpi::PhysicalSize<u32>,
         old_swapchain: Option<vk::SwapchainKHR>,
     ) -> Self {
         let wanted_image_count = surface_capabilities.min_image_count + 1;
@@ -36,8 +35,8 @@ impl SwapchainContext {
 
         let extent = match surface_capabilities.current_extent.width {
             u32::MAX => vk::Extent2D {
-                width: window_size.x,
-                height: window_size.y,
+                width: window_size.width,
+                height: window_size.height,
             },
             _ => surface_capabilities.current_extent,
         };

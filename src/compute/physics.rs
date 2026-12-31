@@ -6,11 +6,11 @@ use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     shader_file::include_shader_file,
-    storage::{
-        Storage, CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, PARTICLE_BODY_RADIUS,
-        PARTICLE_BODY_REPULSION_INNER_RANGE, PARTICLE_BODY_REPULSION_OUTER_RANGE,
-        PARTICLE_BODY_REPULSION_STRENGTH, PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE,
-        PARTICLE_POLES_FORCE_OUTER_RANGE, PARTICLE_TYPE_AMOUNT, SIM_DELTATIME,
+    simulation::{
+        CELL_CAPACITY, CELL_WIDTH, PARTICLE_BODY_RADIUS, PARTICLE_BODY_REPULSION_INNER_RANGE,
+        PARTICLE_BODY_REPULSION_OUTER_RANGE, PARTICLE_BODY_REPULSION_STRENGTH,
+        PARTICLE_POLES_AMOUNT, PARTICLE_POLES_FORCE_INNER_RANGE, PARTICLE_POLES_FORCE_OUTER_RANGE,
+        PARTICLE_TYPE_AMOUNT, SIM_DELTATIME, Simulation,
     },
     timing::gpu_timestamper::{GpuTimestamper, TimestampCategoryTicket, TimestampPairTicket},
     vulkan_context::VulkanContext,
@@ -57,12 +57,13 @@ pub struct Physics {
 impl Physics {
     pub fn new(
         device_context: &DeviceContext,
-        storage: &Storage,
+        fixed_layout: vk::DescriptorSetLayout,
+        ping_pong_layout: vk::DescriptorSetLayout,
         timing_category: TimestampCategoryTicket,
     ) -> Self {
         let device = &device_context.logical_device;
 
-        let set_layouts = [storage.fixed_layout, storage.ping_pong_layout];
+        let set_layouts = [fixed_layout, ping_pong_layout];
         let push_ranges = [vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::COMPUTE)
             .offset(0)
@@ -128,6 +129,7 @@ impl Physics {
         timestamp_ticket: TimestampPairTicket,
         fixed_set: vk::DescriptorSet,
         ping_pong_set: vk::DescriptorSet,
+        simulation: &Simulation,
     ) {
         let device = &device_context.logical_device;
 
@@ -154,8 +156,8 @@ impl Physics {
             body_repulsion_falloff_scale: BODY_REPULSION_FALLOFF_SCALE,
             body_repulsion_falloff_offset: BODY_REPULSION_FALLOFF_OFFSET,
             cell_width: CELL_WIDTH,
-            grid_width: GRID_WIDTH,
-            grid_cells: GRID_CELLS,
+            grid_width: simulation.grid_width,
+            grid_cells: simulation.grid_cells,
         };
         let push_constants_bytes = bytemuck::bytes_of(&push_constants);
 
@@ -190,7 +192,7 @@ impl Physics {
                 push_constants_bytes,
             );
 
-            device.cmd_dispatch(command_buffer, GRID_CELLS * GRID_CELLS, 1, 1);
+            device.cmd_dispatch(command_buffer, simulation.total_cell_count, 1, 1);
 
             timestamper.record_timestamp_end(
                 device,

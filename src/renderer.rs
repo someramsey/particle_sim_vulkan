@@ -20,12 +20,12 @@ use crate::{
         presenter::Presenter, profiler::Profiler, scene_renderer::SceneRenderer,
         swapchain_context::SwapchainImageHandle,
     },
-    storage::Storage,
+    simulation::Simulation,
     timing::gpu_timestamper::GpuTimestamperLayout,
     vulkan_context::VulkanContext,
 };
 use ash::{khr, vk};
-use glam::{UVec2, Vec2};
+use glam::Vec2;
 use vk_mem::Allocator;
 
 pub const IN_FLIGHT_FRAME_COUNT: usize = 3;
@@ -37,22 +37,6 @@ pub const COLOR_RANGE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
     base_array_layer: 0,
     layer_count: 1,
 };
-
-#[repr(C)]
-#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct CameraProjection {
-    pub position: Vec2,
-    pub world_to_clip_scale: Vec2,
-}
-
-impl CameraProjection {
-    pub fn new(camera: &Camera, aspect_ratio: f32) -> Self {
-        Self {
-            position: camera.position,
-            world_to_clip_scale: camera.world_to_clip_scale(aspect_ratio),
-        }
-    }
-}
 
 pub struct Renderer {
     pub presenter: Presenter,
@@ -70,9 +54,10 @@ impl Renderer {
         device_context: &DeviceContext,
         surface_loader: khr::surface::Instance,
         surface: vk::SurfaceKHR,
-        storage: &Storage,
+        fixed_layout: vk::DescriptorSetLayout,
+        ping_pong_layout: vk::DescriptorSetLayout,
         allocator: Arc<Allocator>,
-        window_size: UVec2,
+        window_size: winit::dpi::PhysicalSize<u32>,
     ) -> Self {
         let mut gpu_timestamper_layout = GpuTimestamperLayout::new();
 
@@ -90,7 +75,8 @@ impl Renderer {
         let scene_rendering_timing_category = gpu_timestamper_layout.category_ticket();
         let scene_renderer = SceneRenderer::new(
             device_context,
-            storage,
+            fixed_layout,
+            ping_pong_layout,
             presenter.surface_format.format,
             scene_rendering_timing_category,
         );
@@ -241,6 +227,8 @@ impl Renderer {
         particle_set: vk::DescriptorSet,
         fixed_set: vk::DescriptorSet,
         app_state: &mut AppState,
+        simulation: &Simulation,
+        camera: &Camera,
     ) {
         let device = &device_context.logical_device;
 
@@ -264,8 +252,7 @@ impl Renderer {
             return;
         };
 
-        let camera_projection =
-            CameraProjection::new(&app_state.camera, self.presenter.aspect_ratio());
+        let camera_projection = camera.projection(self.presenter.aspect_ratio());
 
         unsafe {
             device
@@ -316,6 +303,7 @@ impl Renderer {
             fixed_set,
             &mut self.profiler.gpu_timestamper,
             frame.timestamp_ticket,
+            simulation,
         );
 
         Self::barrier_scene_to_egui(

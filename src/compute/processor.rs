@@ -6,7 +6,7 @@ use crate::{
     compute::{force_tool::ForceTool, physics::Physics, profiler::Profiler},
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
-    storage::{GRID_WIDTH, PingPongGroup, Storage},
+    simulation::{PingPongGroup, Simulation},
     timing::gpu_timestamper::{GpuTimestamperLayout, TimestampPairTicket},
     vulkan_context::VulkanContext,
 };
@@ -24,7 +24,11 @@ pub struct Processor {
 }
 
 impl Processor {
-    pub fn new(device_context: &DeviceContext, storage: &Storage) -> Self {
+    pub fn new(
+        device_context: &DeviceContext,
+        fixed_layout: vk::DescriptorSetLayout,
+        ping_pong_layout: vk::DescriptorSetLayout,
+    ) -> Self {
         let command_pool = unsafe {
             let info = vk::CommandPoolCreateInfo::default()
                 .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER)
@@ -64,9 +68,14 @@ impl Processor {
         let timestamp_ticket = gpu_timestamper_layout.timestamp_ticket();
 
         let physics_timing_category = gpu_timestamper_layout.category_ticket();
-        let physics = Physics::new(device_context, storage, physics_timing_category);
+        let physics = Physics::new(
+            device_context,
+            fixed_layout,
+            ping_pong_layout,
+            physics_timing_category,
+        );
 
-        let force_tool = ForceTool::new(device_context, storage);
+        let force_tool = ForceTool::new(device_context, ping_pong_layout);
 
         let profiler = Profiler::new(
             device_context,
@@ -100,10 +109,9 @@ impl Processor {
         &mut self,
         device_context: &DeviceContext,
         app_state: &mut AppState,
-        migrations_buffer: &Buffer,
+        simulation: &Simulation,
         source_particles_set: &PingPongGroup,
         target_particles_set: &PingPongGroup,
-        fixed_set: vk::DescriptorSet,
     ) {
         let device = &device_context.logical_device;
 
@@ -142,7 +150,7 @@ impl Processor {
 
                 self.prefill(
                     device,
-                    migrations_buffer,
+                    &simulation.migrations,
                     &target_particles_set.cell_populations_buffer,
                 );
 
@@ -165,8 +173,9 @@ impl Processor {
                     self.command_buffer,
                     &mut self.profiler.gpu_timestamper,
                     self.timestamp_ticket,
-                    fixed_set,
+                    simulation.fixed_set,
                     source_particles_set.descriptor_set,
+                    simulation,
                 );
 
                 if app_state.using_tool {
@@ -184,7 +193,7 @@ impl Processor {
                         ),
                     );
 
-                    self.apply_tools(app_state, device, &source_particles_set);
+                    self.apply_tools(app_state, device, &source_particles_set, simulation);
                 }
             }
 
@@ -235,12 +244,13 @@ impl Processor {
         app_state: &mut AppState,
         device: &ash::Device,
         source_group: &PingPongGroup,
+        simulation: &Simulation,
     ) {
         let position = app_state.tool_position;
         if position.x < 0.0
             || position.y < 0.0
-            || position.x > GRID_WIDTH
-            || position.y > GRID_WIDTH
+            || position.x > simulation.grid_width
+            || position.y > simulation.grid_width
         {
             return;
         }
@@ -261,6 +271,7 @@ impl Processor {
                     position,
                     force,
                     app_state.tool_size,
+                    simulation,
                 );
             }
 

@@ -1,6 +1,6 @@
 use ash::{khr, vk};
 
-use glam::{UVec2, Vec2};
+use glam::Vec2;
 
 use crate::{
     device_context::DeviceContext,
@@ -13,7 +13,7 @@ pub struct Presenter {
     present_mode: vk::PresentModeKHR,
 
     pub screen_size: Vec2,
-    window_size: UVec2,
+    window_size: winit::dpi::PhysicalSize<u32>,
 
     pub swapchain_context: SwapchainContext,
     surface: vk::SurfaceKHR,
@@ -30,7 +30,7 @@ impl Presenter {
         device_context: &DeviceContext,
         surface_functions: khr::surface::Instance,
         surface: vk::SurfaceKHR,
-        window_size: UVec2,
+        window_size: winit::dpi::PhysicalSize<u32>,
     ) -> Self {
         let swapchain_functions =
             khr::swapchain::Device::new(instance, &device_context.logical_device);
@@ -136,7 +136,7 @@ impl Presenter {
         }
     }
 
-    pub fn set_window_size(&mut self, new_window_size: UVec2) {
+    pub fn set_window_size(&mut self, new_window_size: winit::dpi::PhysicalSize<u32>) {
         if new_window_size != self.window_size {
             self.window_size = new_window_size;
             self.needs_recreate = true;
@@ -159,8 +159,8 @@ impl Presenter {
 
         let current_extent = surface_capabilities.current_extent;
 
-        if self.window_size.x == 0
-            || self.window_size.y == 0
+        if self.window_size.width == 0
+            || self.window_size.height == 0
             || current_extent.width == 0
             || current_extent.height == 0
         {

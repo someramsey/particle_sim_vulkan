@@ -3,7 +3,6 @@ use egui;
 use crate::{
     app::{AppState, ToolSelection},
     gui,
-    storage::GRID_WIDTH,
 };
 
 const HAND_TOOL_SHORTCUT: egui::KeyboardShortcut =
@@ -22,12 +21,12 @@ impl ToolsTray {
         Self
     }
 
-    pub fn draw(&self, ctx: &egui::Context, app_state: &mut AppState) {
-        self.tool_options_tray(ctx, app_state);
+    pub fn draw(&self, ctx: &egui::Context, app_state: &mut AppState, grid_width: f32) {
+        self.tool_options_tray(ctx, app_state, grid_width);
         self.tool_selection_tray(ctx, app_state);
     }
 
-    fn tool_options_tray(&self, ctx: &egui::Context, app_state: &mut AppState) {
+    fn tool_options_tray(&self, ctx: &egui::Context, app_state: &mut AppState, grid_width: f32) {
         if !matches!(
             app_state.tool_selection,
             ToolSelection::Attract | ToolSelection::Repel
@@ -44,7 +43,7 @@ impl ToolsTray {
                     ui.add_space(5.0);
 
                     gui::scroll_slider(ui, "Strength", &mut app_state.tool_strength, 50.0);
-                    gui::scroll_slider(ui, "Size", &mut app_state.tool_size, GRID_WIDTH / 2.0);
+                    gui::scroll_slider(ui, "Size", &mut app_state.tool_size, grid_width / 2.0);
                 });
             });
     }

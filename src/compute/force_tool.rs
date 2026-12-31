@@ -7,7 +7,7 @@ use crate::{
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     shader_file::include_shader_file,
-    storage::{Storage, CELL_CAPACITY, CELL_WIDTH, GRID_CELLS, GRID_WIDTH, SIM_DELTATIME},
+    simulation::{CELL_CAPACITY, CELL_WIDTH, SIM_DELTATIME, Simulation},
     vulkan_context::VulkanContext,
 };
 
@@ -45,10 +45,10 @@ pub struct ForceTool {
 }
 
 impl ForceTool {
-    pub fn new(device_context: &DeviceContext, storage: &Storage) -> Self {
+    pub fn new(device_context: &DeviceContext, ping_pong_layout: vk::DescriptorSetLayout) -> Self {
         let device = &device_context.logical_device;
 
-        let set_layouts = [storage.ping_pong_layout];
+        let set_layouts = [ping_pong_layout];
         let push_ranges = [vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::COMPUTE)
             .offset(0)
@@ -113,6 +113,7 @@ impl ForceTool {
         position: Vec2,
         force: f32,
         radius: f32,
+        simulation: &Simulation,
     ) {
         let cell_reach = (radius / CELL_WIDTH).ceil() as i32;
 
@@ -124,8 +125,8 @@ impl ForceTool {
             force,
 
             cell_width: CELL_WIDTH,
-            grid_width: GRID_WIDTH,
-            grid_cells: GRID_CELLS,
+            grid_width: simulation.grid_width,
+            grid_cells: simulation.grid_cells,
 
             cell_reach,
         };

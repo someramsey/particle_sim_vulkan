@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
+use anyhow::{Context, Result, bail};
 use ash::vk;
+use bytemuck::{Pod, Zeroable};
 use vk_mem::{Alloc, Allocation, Allocator};
 
 pub struct Buffer {
@@ -54,6 +56,38 @@ impl BufferManager {
             std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
             allocator.unmap_memory(&mut buffer.allocation);
         }
+    }
+
+    pub fn read_buffer_to_vec<T: Pod + Zeroable>(&self, buffer: &mut Buffer) -> Result<Vec<T>> {
+        let expected_size = buffer
+            .length
+            .checked_mul(size_of::<T>() as u64)
+            .context("readback buffer size overflow")?;
+        if expected_size != buffer.size {
+            bail!("readback buffer size does not match its element type");
+        }
+
+        let element_count = usize::try_from(buffer.length)
+            .context("readback buffer length does not fit in memory")?;
+        let Self(allocator) = self;
+        let values = unsafe {
+            let ptr = allocator
+                .map_memory(&mut buffer.allocation)
+                .context("failed to map readback buffer")?;
+
+            if let Err(error) = allocator.invalidate_allocation(&buffer.allocation, 0, buffer.size)
+            {
+                allocator.unmap_memory(&mut buffer.allocation);
+                return Err(error).context("failed to invalidate readback buffer");
+            }
+
+            let mut values = vec![T::zeroed(); element_count];
+            std::ptr::copy_nonoverlapping(ptr.cast::<T>(), values.as_mut_ptr(), element_count);
+            allocator.unmap_memory(&mut buffer.allocation);
+            values
+        };
+
+        Ok(values)
     }
 
     pub unsafe fn destroy_buffer(&mut self, mut buffer: Buffer) {

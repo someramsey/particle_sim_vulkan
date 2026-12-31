@@ -2,13 +2,14 @@ use ash::vk;
 use glam::{Vec2, Vec3};
 
 use crate::{
+    camera::CameraProjection,
     device_context::DeviceContext,
     device_destructible::DeviceDestructible,
     renderer::{
         particle_renderer::ParticleRenderer, rect_renderer::RectRenderer,
-        CameraProjection, swapchain_context::SwapchainImageHandle,
+        swapchain_context::SwapchainImageHandle,
     },
-    storage::{GRID_WIDTH, PARTICLE_BODY_RADIUS, Storage},
+    simulation::{PARTICLE_BODY_RADIUS, Simulation},
     timing::gpu_timestamper::{GpuTimestamper, TimestampCategoryTicket, TimestampPairTicket},
     vulkan_context::VulkanContext,
 };
@@ -28,11 +29,13 @@ pub struct SceneRenderer {
 impl SceneRenderer {
     pub fn new(
         device_context: &DeviceContext,
-        storage: &Storage,
+        fixed_layout: vk::DescriptorSetLayout,
+        ping_pong_layout: vk::DescriptorSetLayout,
         color_format: vk::Format,
         timing_category: TimestampCategoryTicket,
     ) -> Self {
-        let particle_renderer = ParticleRenderer::new(device_context, storage, color_format);
+        let particle_renderer =
+            ParticleRenderer::new(device_context, fixed_layout, ping_pong_layout, color_format);
         let rect_renderer = RectRenderer::new(device_context, color_format);
 
         Self {
@@ -53,6 +56,7 @@ impl SceneRenderer {
         fixed_set: vk::DescriptorSet,
         timestamper: &mut GpuTimestamper,
         timestamp_ticket: TimestampPairTicket,
+        simulation: &Simulation,
     ) {
         unsafe {
             timestamper.record_timestamp_begin(
@@ -81,7 +85,7 @@ impl SceneRenderer {
         }
 
         let min = Vec2::new(0.0, 0.0);
-        let max = Vec2::new(GRID_WIDTH, GRID_WIDTH);
+        let max = Vec2::splat(simulation.grid_width);
 
         let pad = Vec2::new(PARTICLE_BODY_RADIUS, PARTICLE_BODY_RADIUS);
 
@@ -109,6 +113,7 @@ impl SceneRenderer {
             command_buffer,
             particle_set,
             fixed_set,
+            simulation,
         );
 
         unsafe { device.cmd_end_rendering(command_buffer) };

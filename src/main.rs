@@ -7,7 +7,8 @@ mod device_destructible;
 mod gui;
 mod renderer;
 mod shader_file;
-mod storage;
+mod simulation;
+mod simulator;
 mod timing;
 mod vulkan_context;
 
